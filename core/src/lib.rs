@@ -21,7 +21,7 @@ use std::collections::VecDeque;
 pub const BURNABLES: &[(&str, &[(i32, i32)])] = &[
     ("hearth", &[(56, 68), (104, 69), (24, 51), (7, 40), (41, 40), (132, 47), (80, 72)]),
     ("bedroom", &[(64, 66), (86, 69), (114, 43), (136, 44), (37, 41), (69, 41), (60, 63)]),
-    ("porch", &[(43, 57), (78, 47), (14, 30), (40, 62), (60, 56), (25, 56)]),
+    ("porch", &[(100, 60), (78, 47), (14, 30), (122, 58), (60, 56), (144, 62)]), // clear of the train board (bottom-left)
 ];
 pub const FOODS: &[&str] = &["log", "pinecone", "wax", "oil", "pepper"];
 /// (toy, friendship level needed, seconds it lasts at most)
@@ -197,6 +197,11 @@ impl Brain {
             }
             _ => State::default(),
         };
+        // porch spots that used to sit under the train board (moved Dec 2026)
+        for (old, new) in [((43, 57), (100, 60)), ((40, 62), (122, 58)), ((25, 56), (144, 62))] {
+            for f in s.fires.iter_mut().filter(|f| f.room == "porch" && (f.x, f.y) == old) { (f.x, f.y) = new; }
+            for m in s.scorch.iter_mut().filter(|m| m.room == "porch" && (m.x, m.y) == old) { (m.x, m.y) = new; }
+        }
         if s.last <= 0.0 { s.last = now; }
         if s.chaos_at <= 0.0 { s.chaos_at = 1.0; }
         if s.activity.kind != "idle" && s.activity.kind != "cowork" && s.activity.kind != "mischief" { s.activity = Activity::default(); }
@@ -811,6 +816,14 @@ mod tests {
         assert_eq!(b.s.prefs.mischief, "off");
         assert!(!b.s.prefs.fires);
         assert_eq!(b.s.log.len(), 1);
+    }
+
+    #[test]
+    fn porch_fires_under_the_train_board_move_out() {
+        let old = json!({"fires":[{"room":"porch","x":43,"y":57,"size":2.0}],"scorch":[{"room":"porch","x":25,"y":56}]});
+        let b = Brain::new(Some(old), 0.0);
+        assert_eq!((b.s.fires[0].x, b.s.fires[0].y), (100, 60));
+        assert_eq!((b.s.scorch[0].x, b.s.scorch[0].y), (144, 62));
     }
 
     #[test]
