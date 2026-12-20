@@ -211,6 +211,18 @@ img.ico{image-rendering:pixelated;display:block}
 .tsel{font-family:inherit;font-size:15px;height:40px;padding:0 6px;border:3px solid var(--ink);background:var(--parch);color:var(--ink);max-width:150px}
 .swatches{display:flex;gap:6px;margin-top:6px}
 .sw{width:26px;height:26px;border:3px solid var(--ink);padding:0;box-shadow:inset 0 -3px 0 rgba(0,0,0,.18)}
+.tile.lab{gap:2px}
+.lrow{display:flex;align-items:center;gap:8px;font-size:15px;line-height:1.1}
+.lrow span{width:118px;flex:none;display:flex;align-items:center;gap:5px}
+.lrow b{width:92px;flex:none;text-align:right;font-weight:normal}
+.lrow.over b,.lrow.over span{color:#b8281f}
+.lbar{flex:1;height:10px;border:2px solid var(--ink);background:var(--parch)}
+.lbar.none{border-color:transparent;background:none}
+.lbar i{display:block;height:100%;background:#6cc04a}.lbar i.over{background:#e0453a}
+.dot{width:9px;height:9px;border:2px solid var(--ink);background:#b8bcc4;display:inline-block}.dot.on{background:#ffd84a}.dot.off{background:#4a4e58}
+.labnote{width:100%;padding:6px 10px 8px;border:3px solid var(--ink);background:#fff0c8;font-size:15px}
+.labnote.bad{background:#ffd0c4}.labnote.ok{background:#e4f4d4}
+.tile.flash{outline:4px solid #ffd84a}
 #dimmer{position:absolute;inset:0;background:rgba(0,0,8,.55);pointer-events:none;opacity:0;transition:opacity 1.5s;z-index:30}
 #dimmer.on{opacity:1}
 </style>
@@ -392,9 +404,21 @@ const CONFIG = {
                quick:['light.govee_living_room','media_player.projector'] },
     bedroom: { trains:false, homeTab:'Bedroom', props:{ lamp:'light.govee_bedroom', fan:'climate.lg_air_conditioner', lights:'light.govee_strip' },
                quick:['light.govee_bedroom','climate.lg_air_conditioner'] },
+    lab:     { trains:false, homeTab:'Lab', props:{}, quick:['climate.lg_air_conditioner','light.govee_strip'] },
     porch:   { trains:true, homeTab:'Outside', props:{ switch:'light.govee_porch', porchLight:'light.govee_porch', thermo:'weather.forecast_home' },
                quick:['light.govee_porch','media_player.living_room_apple_tv'] },
+  },  // Server closet (#lab): which Home Assistant sensors to read. Map these to your own entity ids in ember.json → "ember" → "lab".
+  // UDM: UniFi Network integration · NAS: "UniFi Drive / UNAS" (HACS) · server: Proxmox VE + Glances · internet: Ping (binary_sensor).
+  lab: {
+    router: { name:'UDM', wan:'binary_sensor.internet', clients:'sensor.home_wifi_clients', cpu:'sensor.udm_cpu_utilization', mem:'sensor.udm_memory_utilization', temp:'sensor.udm_temperature', update:'update.udm' },
+    nas:    { name:'UniFi NAS', used:'sensor.unas_storage_used', pool:'sensor.unas_pool_status', temp:'sensor.unas_cpu_temperature', drives:'sensor.unas_drive_temperature', update:'update.unas' },
+    server: { name:'Homelab', cpu:'sensor.homelab_cpu', mem:'sensor.homelab_memory', temp:'sensor.homelab_cpu_temperature' },
+    ups:    { name:'UPS', battery:'sensor.ups_battery', runtime:'sensor.ups_runtime' },
+    vms: [ { name:'Home Assistant', entity:'binary_sensor.vm_home_assistant' }, { name:'Ember', entity:'binary_sensor.vm_ember' },
+           { name:'Media', entity:'binary_sensor.vm_media' }, { name:'Backups', entity:'binary_sensor.vm_backups' } ],
+    limits: { cpu:85, mem:90, temp:80, used:90, battery:40 },   // % / °C: over (or under, for battery) = Ember gets worried
   },
+
 };
 
 // Private, per-device overrides live in config.local.js (git-ignored), e.g. your HA token.
@@ -415,6 +439,27 @@ const ENTITIES = [
     attributes:{ friendly_name:'Apple TV', app_name:'Music', media_title:'Cozy Lo-fi Mix', media_artist:'Lo-fi Beats', source:'Music', source_list:['Music','Netflix','YouTube','Disney+','Plex'], supported_features:18865 } },
   { entity_id:'media_player.edifier_speakers', room:'Living', icon:'speaker', state:'on', attributes:{ friendly_name:'Speakers', source:'Bluetooth', source_list:['Bluetooth','Line 1','Line 2'], is_volume_muted:false, supported_features:3464 } },
   { entity_id:'climate.lg_air_conditioner', room:'Living', state:'off', attributes:{ friendly_name:'Air Conditioner', temperature:72, current_temperature:71, hvac_action:'off', hvac_modes:['off','cool','dry','fan_only','auto'], fan_modes:['low','mid','high','auto'], fan_mode:'auto' } },
+  // server closet (demo values; they drift a little)
+  { entity_id:'binary_sensor.internet', room:'Lab', state:'on', attributes:{ friendly_name:'Internet' } },
+  { entity_id:'sensor.home_wifi_clients', room:'Lab', state:'23', attributes:{ friendly_name:'Wi-Fi clients' } },
+  { entity_id:'sensor.udm_cpu_utilization', room:'Lab', state:'18', attributes:{ friendly_name:'UDM CPU', unit_of_measurement:'%' } },
+  { entity_id:'sensor.udm_memory_utilization', room:'Lab', state:'54', attributes:{ friendly_name:'UDM memory', unit_of_measurement:'%' } },
+  { entity_id:'sensor.udm_temperature', room:'Lab', state:'61', attributes:{ friendly_name:'UDM temperature', unit_of_measurement:'°C' } },
+  { entity_id:'update.udm', room:'Lab', state:'off', attributes:{ friendly_name:'UDM firmware' } },
+  { entity_id:'sensor.unas_storage_used', room:'Lab', state:'63', attributes:{ friendly_name:'NAS storage used', unit_of_measurement:'%' } },
+  { entity_id:'sensor.unas_pool_status', room:'Lab', state:'healthy', attributes:{ friendly_name:'NAS pool' } },
+  { entity_id:'sensor.unas_cpu_temperature', room:'Lab', state:'47', attributes:{ friendly_name:'NAS temperature', unit_of_measurement:'°C' } },
+  { entity_id:'sensor.unas_drive_temperature', room:'Lab', state:'38', attributes:{ friendly_name:'NAS drives', unit_of_measurement:'°C' } },
+  { entity_id:'update.unas', room:'Lab', state:'off', attributes:{ friendly_name:'NAS firmware' } },
+  { entity_id:'sensor.homelab_cpu', room:'Lab', state:'22', attributes:{ friendly_name:'Homelab CPU', unit_of_measurement:'%' } },
+  { entity_id:'sensor.homelab_memory', room:'Lab', state:'61', attributes:{ friendly_name:'Homelab memory', unit_of_measurement:'%' } },
+  { entity_id:'sensor.homelab_cpu_temperature', room:'Lab', state:'52', attributes:{ friendly_name:'Homelab temperature', unit_of_measurement:'°C' } },
+  { entity_id:'sensor.ups_battery', room:'Lab', state:'100', attributes:{ friendly_name:'UPS battery', unit_of_measurement:'%' } },
+  { entity_id:'sensor.ups_runtime', room:'Lab', state:'42', attributes:{ friendly_name:'UPS runtime', unit_of_measurement:'min' } },
+  { entity_id:'binary_sensor.vm_home_assistant', room:'Lab', state:'on', attributes:{ friendly_name:'Home Assistant VM' } },
+  { entity_id:'binary_sensor.vm_ember', room:'Lab', state:'on', attributes:{ friendly_name:'Ember VM' } },
+  { entity_id:'binary_sensor.vm_media', room:'Lab', state:'on', attributes:{ friendly_name:'Media VM' } },
+  { entity_id:'binary_sensor.vm_backups', room:'Lab', state:'on', attributes:{ friendly_name:'Backups VM' } },
   { entity_id:'weather.forecast_home',   room:null, state:'sunny', attributes:{ friendly_name:'Weather', temperature:54 } },
 ];
 
@@ -432,6 +477,8 @@ broom:["......kk",".....kNk","....kNk.","...kNk..","..kkk...",".kYYYk..","kYyYyY
 moon:["...kkkk.","..kyyk..",".kyyk...","kyyyk...","kyyyk...","kyyyyk.k",".kyyyyyk","..kkkkk."],
 door:["kkkkkk","knnnnk","kNnnNk","knnnnk","knnnyk","kNnnNk","knnnnk","kkkkkk"],
 flame:["..k...",".kok..",".koyk.","koyyok","kyylyk","kyyyyk",".kkkk."],
+bolt:["...kk","..kyk",".kyk.","kyyyk",".kyk.","kyk..","kk..."],
+rack:["kkkkkkkk","ksssssyk","kkkkkkkk","kSSSSSgk","kkkkkkkk","kSSSSSgk","kkkkkkkk","k......k"],
 bed:["k.......","kccbk...","kccbbbbk","kbbbbbbk","kkkkkkkk","k......k"],
 house:["....k....","...kRk...","..kRrRk..",".kRrrrRk.","kkkkkkkkk",".knnnnnk.",".kcknNnk.",".kkknNnk.",".kkkkkkk."],
 gear:["...k.k...","..kSkSk..",".kSSSSSk.","kSSSkSSSk",".SSk.kSS.","kSSSkSSSk",".kSSSSSk.","..kSkSk..","...k.k..."],
@@ -863,8 +910,132 @@ function buildPorch(season){
   return c;
 }
 
+/* ---------------- SERVER CLOSET (#lab) ---------------- */
+const RACK={x:30,w:48,top:6,bot:60};      // the rack (scene pixels)
+function buildLab(season){
+  const c=mk(W,H), g=c.getContext('2d'), r=pnt(g);
+  r(0,0,W,56,'#3b4252'); for(let x=0;x<W;x+=10) r(x,0,1,56,'#363c4b');                       // painted block wall
+  for(let y=4;y<56;y+=6) for(let x=(y/6%2)*5;x<W;x+=10) r(x,y,10,1,'#353b49');
+  r(0,0,W,2,'#2b303c');
+  r(4,5,24,14,'#d8dce4'); g.clearRect(6,7,20,10); r(15,7,1,10,'#d8dce4');                         // little high window
+  r(0,55,W,1,'#2a2e38'); r(0,56,W,20,'#6b6f78');                                                 // concrete floor
+  for(let i=0;i<90;i++) r(Math.floor(hash(i,11)*W),57+Math.floor(hash(i,12)*19),1,1,i%3?'#5f636c':'#7a7e87');
+  // cable tray along the ceiling
+  r(40,2,120,2,'#5a6070'); for(let x=42;x<160;x+=6) r(x,4,1,2,'#5a6070');
+  for(let x=80;x<160;x++) r(x,3,1,1,['#4aa3df','#e0b050','#6cc04a'][Math.floor(x/9)%3]);
+  // the rack
+  const X=RACK.x, X2=RACK.x+RACK.w;
+  r(X-1,RACK.top,RACK.w+2,1,'#1b1e25'); r(X,RACK.top,3,RACK.bot-RACK.top,'#23262e'); r(X2-3,RACK.top,3,RACK.bot-RACK.top,'#23262e');
+  for(let y=RACK.top+2;y<RACK.bot;y+=3){ r(X+1,y,1,1,'#3a3f4a'); r(X2-2,y,1,1,'#3a3f4a'); }
+  r(X+3,RACK.top+1,RACK.w-6,RACK.bot-RACK.top-1,'#15171c');
+  r(X-2,RACK.bot,4,2,'#1b1e25'); r(X2-2,RACK.bot,4,2,'#1b1e25');
+  const IX=X+3, IW=RACK.w-6;
+  // UDM (1U, with its little screen)
+  r(IX,8,IW,7,'#d9dde3'); r(IX,14,IW,1,'#aab0ba'); r(IX+2,9,12,5,'#0b1a2a');
+  for(let i=0;i<8;i++) r(IX+18+i*3,11,2,2,'#2a2e38');
+  // switch (port lights drawn live)
+  r(IX,16,IW,5,'#e6e8ec'); r(IX,20,IW,1,'#b8bcc4'); for(let i=0;i<12;i++) r(IX+2+i*3,18,2,2,'#2a2e38');
+  // patch cables
+  for(const [x,col] of [[IX+3,'#4aa3df'],[IX+9,'#e0b050'],[IX+15,'#6cc04a'],[IX+27,'#4aa3df']]){ r(x,20,1,2,col); r(x-1,22,1,1,col); }
+  // UniFi NAS (drive bays; lights drawn live)
+  r(IX,23,IW,14,'#d4d8de'); r(IX,36,IW,1,'#a4aab4');
+  for(let i=0;i<7;i++){ const bx=IX+2+i*5.7|0; r(bx,25,4,9,'#bcc2ca'); r(bx,25,4,1,'#e8ebef'); r(bx+1,27,2,1,'#8a909a'); }
+  // homelab server (2U)
+  r(IX,38,IW,11,'#2b2f36'); r(IX,38,IW,1,'#3a3f48'); for(let y=40;y<47;y+=2) r(IX+10,y,IW-14,1,'#22252b');
+  r(IX+2,40,5,6,'#22252b');
+  // UPS
+  r(IX,50,IW,9,'#1f2228'); r(IX,50,IW,1,'#2e323a'); r(IX+3,52,10,4,'#0b1a2a'); for(let y=52;y<57;y+=2) r(IX+18,y,IW-22,1,'#2a2e36');
+  // VM shelf (the lamps on it are drawn live)
+  r(96,22,62,2,'#8a5a30'); r(96,22,62,1,'#a8703a'); r(98,24,2,3,'#6a4220'); r(154,24,2,3,'#6a4220');
+  // pegboard with cable loops + label maker
+  r(100,30,30,16,'#c8a070'); for(let y=32;y<45;y+=3) for(let x=102;x<129;x+=3) r(x,y,1,1,'#8a6a40');
+  for(let i=0;i<3;i++){ const cx=106+i*8, col=['#4aa3df','#e0b050','#6cc04a'][i]; for(let a=0;a<12;a++){ const ang=a/12*Math.PI*2; r(Math.round(cx+Math.cos(ang)*3),Math.round(38+Math.sin(ang)*3),1,1,col); } r(cx,33,1,2,'#3a3f4a'); }
+  // fire extinguisher (Ember is not a fan)
+  r(146,44,6,12,'#c8322a'); r(146,44,6,1,'#e85a4a'); r(147,42,3,2,'#2a2a30'); r(150,42,3,1,'#2a2a30'); r(147,48,4,3,'#f4f0e6');
+  // fireproof mat where Ember hangs out
+  r(94,57,48,3,'#3a3d44'); r(94,57,48,1,'#585c66'); for(let x=96;x<140;x+=4) r(x,58,2,1,'#2a2c32');
+  return c;
+}
+function labNum(id){ const e=Home.get(id); if(!e||['unavailable','unknown',''].includes(e.state)) return null; const v=parseFloat(e.state); return isNaN(v)?null:v; }
+function labUp(id){ const e=Home.get(id); if(!e||['unavailable','unknown'].includes(e.state)) return null; return ['on','running','online','home','connected','true'].includes(String(e.state).toLowerCase()); }
+const POOL_OK=['healthy','ok','normal','online','optimal','on','good'];
+/** What's wrong in the closet right now: [{key, lvl:'bad'|'warn', text}] */
+function labAlerts(){
+  const L=CONFIG.lab, lim=L.limits, out=[], add=(key,lvl,text)=>out.push({key,lvl,text});
+  if(labUp(L.router.wan)===false) add('wan','bad','The internet is down');
+  for(const [k,dev] of [['router',L.router],['nas',L.nas],['server',L.server]]){
+    const cpu=labNum(dev.cpu), mem=labNum(dev.mem), t=labNum(dev.temp);
+    if(cpu!=null&&cpu>=lim.cpu) add(k+'cpu','warn',`${dev.name} CPU is at ${Math.round(cpu)}%`);
+    if(mem!=null&&mem>=lim.mem) add(k+'mem','warn',`${dev.name} memory is at ${Math.round(mem)}%`);
+    if(t!=null&&t>=lim.temp) add(k+'temp','bad',`${dev.name} is running hot (${Math.round(t)}°)`);
+    const ids=['cpu','mem','temp','used','wan'].map(x=>dev[x]).filter(id=>id&&Home.get(id));
+    if(ids.length&&ids.every(id=>Home.get(id).state==='unavailable')) add(k+'gone','bad',`${dev.name} isn't reporting`);
+  }
+  const used=labNum(L.nas.used); if(used!=null&&used>=lim.used) add('nasfull','warn',`${L.nas.name} is ${Math.round(used)}% full`);
+  const pool=Home.get(L.nas.pool); if(pool&&pool.state!=='unavailable'&&!POOL_OK.includes(String(pool.state).toLowerCase())) add('pool','bad',`${L.nas.name} storage pool: ${pool.state}`);
+  const bat=labNum(L.ups.battery); if(bat!=null&&bat<lim.battery) add('ups','bad',`${L.ups.name} battery is at ${Math.round(bat)}%`);
+  for(const vm of L.vms) if(labUp(vm.entity)===false) add('vm:'+vm.entity,'warn',`${vm.name} is stopped`);
+  return out;
+}
+let labCache=[], labSeen=new Set();
+function labTick(){
+  const now=labAlerts(); labCache=now;
+  const fresh=now.filter(a=>!labSeen.has(a.key)); labSeen=new Set(now.map(a=>a.key));
+  if(fresh.length&&booted){ const a=fresh.find(x=>x.lvl==='bad')||fresh[0]; toast(`${a.lvl==='bad'?'Uh oh':'Hmm'}: ${a.text}`); sfx('grump');
+    if(!S.asleep){ setExpr(a.lvl==='bad'?'wow':'sad',3); say('bang',2.2); } }
+  if(RID==='lab'&&now.length&&!S.asleep&&Math.random()<0.25){ setExpr(now.some(a=>a.lvl==='bad')?'wow':'sad',2); }
+  if(!$('#home').classList.contains('hidden')&&room==='Lab') renderHome();
+}
+let booted=false; setTimeout(()=>{ booted=true; },4000);
+setInterval(labTick,3000);
+// demo: let the numbers breathe a little
+setInterval(()=>{ if(backend!==MockBackend) return; const L=CONFIG.lab;
+  for(const [id,lo,hi,step] of [[L.router.cpu,5,60,6],[L.server.cpu,4,70,9],[L.router.mem,45,65,1.5],[L.server.mem,50,72,2],[L.router.temp,55,68,0.6],[L.server.temp,44,64,1.2],[L.nas.temp,42,52,0.5],[L.router.clients,18,30,1]]){
+    const e=Home.get(id); if(!e) continue; const v=clamp(parseFloat(e.state)+rand(-step,step),lo,hi); Home.set(id,String(id===L.router.clients?Math.round(v):Math.round(v*10)/10)); } },4000);
+function labEntityIds(){ const L=CONFIG.lab, out=[]; for(const d of [L.router,L.nas,L.server,L.ups]) for(const [k,v] of Object.entries(d)) if(k!=='name'&&typeof v==='string') out.push(v); for(const vm of L.vms) out.push(vm.entity); return out; }
+function labOpen(focus){ openHome('Lab',focus); }
+
 /* ---------------- room table ---------------- */
 const ROOMS={
+  lab:{ label:'Server closet', pet:'ember', anchor:{x:118,y:57}, range:[100,136], win:{x:6,y:7,w:20,h:10}, glass:true, build:buildLab,
+    props:{ router:[33,7,42,9], switch:[33,16,42,6], nas:[33,22,42,15], server:[33,37,42,12], ups:[33,49,42,10], vms:[96,10,62,14], extinguisher:[144,41,10,16] },
+    onProp(prop){
+      if(prop==='extinguisher'){ toast(S.fires.length?'Use the spray bottle, it\'s gentler':`${S.name} eyes the fire extinguisher nervously`); if(!S.asleep){ setExpr('wow',1.6); hop(30); } sfx('ui'); return true; }
+      labOpen(prop); return true; },
+    dirt:{x0:96,x1:140,y:56,cols:['#9aa0a8','#7a8088','#b8bec6'],word:'dusty',clean:'The closet is already dust-free'},
+    playBox:{x0:96,x1:140,top:14,floor:56}, foods:['log','pinecone'],
+    burnables:[[88,66],[104,70],[122,68],[18,64],[60,66],[136,52]],
+    dyn(c,t){ const L=CONFIG.lab, IX=RACK.x+3, IW=RACK.w-6, alerts=labCache, bad=alerts.some(a=>a.lvl==='bad');
+      // UDM screen: internet + clients
+      const wan=labUp(L.router.wan); c.fillStyle=wan===false?'#e0453a':(wan?'#4ad07a':'#7a8088'); c.fillRect(IX+3,10,2,3);
+      const cl=labNum(L.router.clients)||0; for(let i=0;i<Math.min(8,Math.ceil(cl/4));i++){ c.fillStyle='#5aa8ff'; c.fillRect(IX+6+i,13-((i*7+Math.floor(t*2))%3===0?1:0),1,1); }
+      // switch port lights flicker with traffic
+      for(let i=0;i<12;i++){ c.fillStyle=Math.sin(t*(7+i)+i*3)>-0.2?'#6cc04a':'#2a4a2a'; c.fillRect(IX+2+i*3,17,2,1); }
+      // NAS drive lights
+      const pool=Home.get(L.nas.pool), poolBad=pool&&!POOL_OK.includes(String(pool.state).toLowerCase()); const used=labNum(L.nas.used)??50;
+      for(let i=0;i<7;i++){ const bx=IX+2+i*5.7|0; c.fillStyle=poolBad?(Math.sin(t*6)>0?'#e0453a':'#5a1a14'):(Math.sin(t*(3+i*1.7))>0.6?'#ffffff':'#7ab8ff'); c.fillRect(bx+1,33,2,1); }
+      c.fillStyle='#22252b'; c.fillRect(IX+38,26,2,9); c.fillStyle=used>=L.limits.used?'#e0b050':'#5aa8ff'; const h=Math.round(9*used/100); c.fillRect(IX+38,35-h,2,h);
+      // server power + activity
+      const st=labNum(L.server.temp), hot=st!=null&&st>=L.limits.temp, srvGone=alerts.some(a=>a.key==='servergone');
+      c.fillStyle=srvGone?'#5a1a14':(hot?(Math.sin(t*5)>0?'#e0453a':'#7a2a1a'):'#4ad07a'); c.fillRect(IX+3,41,2,2);
+      c.fillStyle=Math.sin(t*11)>0.3?'#5aa8ff':'#1a2a44'; c.fillRect(IX+3,44,2,1);
+      const cpu=labNum(L.server.cpu)??0; for(let i=0;i<5;i++){ c.fillStyle=i<Math.round(cpu/20)?(cpu>=L.limits.cpu?'#e0b050':'#6cc04a'):'#22252b'; c.fillRect(IX+30+i*2,46,1,1); }
+      // UPS battery
+      const bat=labNum(L.ups.battery)??100; c.fillStyle=bat<L.limits.battery?'#e0453a':'#6cc04a'; c.fillRect(IX+4,53,Math.max(1,Math.round(8*bat/100)),2);
+      // VM lamps on the shelf
+      L.vms.slice(0,5).forEach((vm,i)=>{ const x=100+i*11, up=labUp(vm.entity);
+        c.fillStyle='#e8ebef'; c.fillRect(x,14,7,8); c.fillStyle='#3a3f4a'; c.fillRect(x+1,13,5,1);
+        c.fillStyle=up===null?'#7a8088':(up?'#ffd84a':'#4a4e58'); c.fillRect(x+1,15,5,6);
+        if(up===false){ c.fillStyle='#e0453a'; c.fillRect(x+3,16,1,2); c.fillRect(x+3,19,1,1); } });
+      // a little warning light on top of the rack
+      if(alerts.length){ c.fillStyle=Math.sin(t*6)>0?(bad?'#e0453a':'#e0b050'):'#3a2a20'; c.fillRect(RACK.x+RACK.w/2-1,RACK.top-2,3,2); } },
+    lit(c,t,tintA){ const L=CONFIG.lab;
+      c.globalCompositeOperation='lighter';
+      glow(RACK.x+12,11,10,`rgba(90,168,255,${0.05+0.12*tintA})`);
+      glow(RACK.x+24,18,14,`rgba(108,192,74,${0.04+0.1*tintA})`);
+      L.vms.slice(0,5).forEach((vm,i)=>{ if(labUp(vm.entity)) glow(103+i*11,18,9,`rgba(255,216,74,${0.08+0.22*tintA})`); });
+      if(labCache.length&&Math.sin(t*6)>0) glow(RACK.x+RACK.w/2,RACK.top-1,14,`rgba(${labCache.some(a=>a.lvl==='bad')?'224,69,58':'224,176,80'},${0.15+0.3*tintA})`);
+      c.globalCompositeOperation='source-over'; } },
   hearth:{ label:'Hearth', pet:'ember', anchor:{x:80,y:57}, range:[67,93], win:HEARTH_WIN, glass:true, build:buildHearth,
     props:{ lamp:[124,33,12,16], lantern:[145,14,11,15], candle:[49,10,9,11], radio:[134,38,10,11], karaoke:[143,39,17,23] },
     dirt:{x0:HX0+1,x1:HX1-1,y:59,cols:['#8a8480','#a8a29c','#6a6460'],word:'sooty',clean:'The hearth is already spotless'},
@@ -1705,10 +1876,13 @@ addEventListener('hashchange',()=>{ const h=roomFromHash(); if(h&&h!==RID){ setR
    The house runs left to right:  Bedroom  ←  Living room (hearth)  →  Front door (porch). */
 const EXITS={
   hearth: { left:{to:'bedroom',rect:[1,63,16,12]}, right:{to:'porch',rect:[143,63,16,12]} },
-  bedroom:{ right:{to:'hearth',rect:[143,63,16,12]} },
+  bedroom:{ left:{to:'lab',rect:[1,63,16,12]}, right:{to:'hearth',rect:[143,63,16,12]} },
+  lab:    { right:{to:'bedroom',rect:[143,63,16,12]} },
   porch:  { left:{to:'hearth',rect:[1,37,16,12]} },          // above the train board
 };
-const EXIT_ICON={bedroom:'bed',hearth:'flame',porch:'door'};
+const EXIT_ICON={bedroom:'bed',hearth:'flame',porch:'door',lab:'rack'};
+/** rooms you reach by going through an exit (without coming back) */
+function roomsVia(from,to){ const seen=new Set([from]), out=[], q=[to]; while(q.length){ const r=q.shift(); if(seen.has(r)) continue; seen.add(r); out.push(r); for(const x of Object.values(EXITS[r]||{})) q.push(x.to); } return out; }
 const HOME_RID=roomFromHash()||null;          // the room this screen lives in (from its #hash)
 let trans=null, exitFlash=null;
 const transOld=document.createElement('canvas'), transNew=document.createElement('canvas'); transOld.width=transNew.width=W; transOld.height=transNew.height=H;
@@ -1728,16 +1902,16 @@ function goRoom(to,side){
 function drawExits(c){
   const pulse=0.8+0.15*Math.sin(T*2.4);
   for(const [side,x] of Object.entries(EXITS[RID]||{})){
-    const [rx,ry,rw,rh]=x.rect, hot=exitFlash&&exitFlash.side===side&&performance.now()-exitFlash.t<250, fire=S.fires.some(f=>f.room===x.to), alarm=fire&&Math.sin(T*8)>0;
+    const [rx,ry,rw,rh]=x.rect, hot=exitFlash&&exitFlash.side===side&&performance.now()-exitFlash.t<250, fire=S.fires.some(f=>f.room===x.to), labWarn=!fire&&labCache.length&&roomsVia(RID,x.to).includes('lab'), alarm=(fire||labWarn)&&Math.sin(T*8)>0;
     c.globalAlpha=hot?1:pulse;
     c.fillStyle='#3a2210'; c.fillRect(rx+1,ry,rw-2,rh); c.fillRect(rx,ry+1,rw,rh-2);              // little rounded sign
-    c.globalAlpha=fire?1:c.globalAlpha; c.fillStyle=hot?'#ffe08a':(alarm?'#ff8a5a':'#f3dfb4'); c.fillRect(rx+1,ry+1,rw-2,rh-2);
+    c.globalAlpha=(fire||labWarn)?1:c.globalAlpha; c.fillStyle=hot?'#ffe08a':(alarm?(fire?'#ff8a5a':'#ffc04a'):'#f3dfb4'); c.fillRect(rx+1,ry+1,rw-2,rh-2);
     c.fillStyle='#c9a46a'; c.fillRect(rx+1,ry+rh-2,rw-2,1);
     c.fillStyle='#3a2210';
     const nudge=Math.round(Math.sin(T*3)*0.6+0.4)*(side==='left'?-1:1), ay=ry+Math.floor(rh/2);
     const ax=side==='left'?rx+2+nudge:rx+rw-3+nudge, d=side==='left'?1:-1;   // chevron
     for(let i=0;i<4;i++){ c.fillRect(ax+i*d,ay-i,1,1); c.fillRect(ax+i*d,ay+i,1,1); }
-    const m=MAPS[fire?'flame':EXIT_ICON[x.to]]; drawMap(c,m,side==='left'?rx+rw-m.w-2:rx+2,ry+Math.round((rh-m.h)/2));
+    const m=MAPS[fire?'flame':(labWarn&&alarm?'bang':EXIT_ICON[x.to])]; drawMap(c,m,side==='left'?rx+rw-m.w-2:rx+2,ry+Math.round((rh-m.h)/2));
     c.globalAlpha=1;
   }
 }
@@ -1794,7 +1968,7 @@ function tapScene(pt,wasPet){
   }
   { const ex=exitAt(pt); if(ex){ exitFlash={side:ex.side,t:performance.now()}; goRoom(ex.to,ex.side); return; } }
   if(tapDog(pt)||tapWindowDog(pt)) return;
-  for(const [prop,rect] of Object.entries(R.props)){ if(inRect(pt,rect)){ if(prop==='karaoke'){ openKaraoke(); return; } if(prop==='door'){ knockDoor(pt); return; } const id=RP(prop); const e=Home.get(id);
+  for(const [prop,rect] of Object.entries(R.props)){ if(inRect(pt,rect)){ if(R.onProp&&R.onProp(prop,pt)) return; if(prop==='karaoke'){ openKaraoke(); return; } if(prop==='door'){ knockDoor(pt); return; } const id=RP(prop); const e=Home.get(id);
     if(e){ if(dom(id)==='sensor'||dom(id)==='weather') toast(`${e.attributes.friendly_name}: ${stateText(e)}`); else toggleEntity(id); spawn({type:'ring',x:pt.x,y:pt.y,life:0.35}); } return; } }
   for(let i=bubbles.length-1;i>=0;i--){ const b=bubbles[i]; if(Math.hypot(pt.x-b.x,pt.y-b.y)<b.r+4){ popBubble(i,true); return; } }
   if(ball&&Math.hypot(pt.x-ball.x,pt.y-(ball.y-3))<9){ ball.vy=-95; ball.vx=rand(-25,25); sfx('boop'); return; }
@@ -1844,12 +2018,37 @@ document.querySelectorAll('.overlay').forEach(o=>o.addEventListener('click',e=>{
 $('#stage').addEventListener('pointerdown',()=>{ uiWakeUntil=Date.now()+30000; $('#dimmer').classList.remove('on'); },true);
 
 /* ---- Home panel ---- */
-const HOME_TABS=['All','Living','Kitchen','Bedroom','Outside']; let room='All';
-function openHome(){ room=CONFIG.rooms[RID].homeTab||'All'; $('#home').classList.remove('hidden'); renderHome(); sfx('ui'); }
+const HOME_TABS=['All','Living','Kitchen','Bedroom','Outside','Lab']; let room='All', labFocus=null;
+function openHome(tab,focus){ room=(typeof tab==='string'&&tab)||CONFIG.rooms[RID].homeTab||'All'; labFocus=focus||null; $('#home').classList.remove('hidden'); renderHome(); sfx('ui');
+  if(labFocus){ const el=document.querySelector(`[data-lab="${labFocus}"]`); if(el){ el.scrollIntoView({block:'nearest'}); el.classList.add('flash'); setTimeout(()=>el.classList.remove('flash'),1200); } } }
+function labRow(label,id,opts={}){ const e=Home.get(id); if(!id||!e) return '';
+  const v=labNum(id), unit=e.attributes.unit_of_measurement||'', lim=opts.limit, over=v!=null&&lim!=null&&(opts.under?v<lim:v>=lim);
+  const val=v==null?(e.state==='unavailable'?'—':e.state):`${Math.round(v*10)/10}${unit==='%'?'%':unit?' '+unit:''}`;
+  const bar=opts.bar&&v!=null?`<div class="lbar"><i class="${over?'over':''}" style="width:${clamp(v,0,100)}%"></i></div>`:'<div class="lbar none"></div>';
+  return `<div class="lrow ${over?'over':''}"><span>${label}</span>${bar}<b>${val}</b></div>`; }
+function labCard(key,icon,title,rows,status){ return `<div class="tile wide blk lab" data-lab="${key}" data-ro="1"><div class="top"><img class="ico" src="${ico(icon)}" alt=""><div><div class="tname">${title}</div><div class="tstate">${status}</div></div></div>${rows}</div>`; }
+function labHTML(){
+  const L=CONFIG.lab, lim=L.limits, al=labCache;
+  const head=al.length?`<div class="labnote ${al.some(a=>a.lvl==='bad')?'bad':''}">${al.map(a=>`<div>${a.lvl==='bad'?'!!':'!'} ${a.text}</div>`).join('')}</div>`:`<div class="labnote ok">All systems cozy. ${S.name} is keeping the closet warm.</div>`;
+  const wan=labUp(L.router.wan), upd=id=>{ const e=Home.get(id); return e&&e.state==='on'?' · update available':''; };
+  const r=L.router, n=L.nas, sv=L.server, u=L.ups;
+  return head
+   +labCard('router','rack',r.name,`<div class="lrow ${wan===false?'over':''}"><span>Internet</span><div class="lbar none"></div><b>${wan==null?'—':wan?'Up':'Down'}</b></div>`
+      +labRow('Wi-Fi clients',r.clients)+labRow('CPU',r.cpu,{bar:1,limit:lim.cpu})+labRow('Memory',r.mem,{bar:1,limit:lim.mem})+labRow('Temperature',r.temp,{limit:lim.temp}),
+      (wan===false?'Offline':'Online')+upd(r.update))
+   +labCard('nas','rack',n.name,labRow('Storage used',n.used,{bar:1,limit:lim.used})+labRow('Pool',n.pool)+labRow('Temperature',n.temp,{limit:lim.temp})+labRow('Drives',n.drives,{limit:lim.temp}),
+      (Home.get(n.pool)?.state||'—')+upd(n.update))
+   +labCard('server','rack',sv.name,labRow('CPU',sv.cpu,{bar:1,limit:lim.cpu})+labRow('Memory',sv.mem,{bar:1,limit:lim.mem})+labRow('Temperature',sv.temp,{limit:lim.temp}),
+      al.some(a=>a.key==='servergone')?'Not reporting':'Running')
+   +labCard('vms','tv','Virtual machines',L.vms.map(vm=>{ const up=labUp(vm.entity); return `<div class="lrow ${up===false?'over':''}"><span><i class="dot ${up===null?'':up?'on':'off'}"></i>${vm.name}</span><div class="lbar none"></div><b>${up===null?'—':up?'Running':'Stopped'}</b></div>`; }).join(''),
+      `${L.vms.filter(v=>labUp(v.entity)).length} of ${L.vms.length} running`)
+   +(Home.get(u.battery)?labCard('ups','bolt',u.name,labRow('Battery',u.battery,{bar:1,limit:lim.battery,under:1})+labRow('Runtime',u.runtime),'On standby'):'');
+}
 function renderHome(){
   $('#tabs').innerHTML=HOME_TABS.map(r=>`<button class="tab ${r===room?'sel':''}" data-room="${r}">${r}</button>`).join('');
   $('#scenes').innerHTML=CONFIG.scenes.map(s=>`<button class="scn" data-scene="${s.key}"><img class="ico" src="${ico(s.icon)}" alt="">${s.name}</button>`).join('');
-  const list=Object.values(Home.ents).filter(e=>e.room&&(room==='All'||e.room===room));
+  if(room==='Lab'){ $('#grid').innerHTML=labHTML(); return; }
+  const list=Object.values(Home.ents).filter(e=>e.room&&e.room!=='Lab'&&(room==='All'||e.room===room));
   $('#grid').innerHTML=list.map(tileHTML).join('');
 }
 const SWATCHES=[['Warm',null,2700,'#ffc27a'],['White',null,5000,'#fff6e8'],['Red',[255,60,40]],['Amber',[255,150,40]],['Green',[80,220,90]],['Blue',[60,120,255]],['Purple',[170,80,255]],['Pink',[255,110,190]]];
@@ -1901,14 +2100,14 @@ function runScene(key){ const s=CONFIG.scenes.find(x=>x.key===key); if(!s) retur
 Home.on((id,prev,e)=>{
   renderQuick(); if(!$('#home').classList.contains('hidden')){ const active=document.activeElement; if(!(active&&active.type==='range')) renderHome(); }
   updateHUD();
-  if(prev.state!==e.state && e.room){
+  if(prev.state!==e.state && e.room && e.room!=='Lab'){   // closet sensors speak through labTick instead
     const on=isActive(e); sfx(on?'on':'off'); toast(`${e.attributes.friendly_name}: ${stateText(e)}`);
     if(!S.asleep){ say(iconFor(e),1.8); if(dom(id)==='climate'&&e.state!=='off'){ setExpr('wow',1.5); say('snow',2); toast(`Brr! ${S.name} feels the AC`); } setExpr(on?'wow':'normal',1.2); const pr=Object.entries(CONFIG.rooms[RID].props).find(([k,v])=>v===id&&R.props[k]); if(pr){ const rc=R.props[pr[0]]; pet.facing=(rc[0]+rc[2]/2)<pet.cxD?-1:1; } hop(35); }
   }
 });
 
 /* ---- settings ---- */
-const SETS={fires:['on','off'],mischief:['off','rare','normal','often'],room:['hearth','bedroom','porch'],trains:['show','hide'],season:['auto','spring','summer','fall','winter'],time:['live','morning','noon','dusk','night'],weather:['auto','clear','cloudy','rain','snow']};
+const SETS={fires:['on','off'],mischief:['off','rare','normal','often'],room:['hearth','bedroom','porch','lab'],trains:['show','hide'],season:['auto','spring','summer','fall','winter'],time:['live','morning','noon','dusk','night'],weather:['auto','clear','cloudy','rain','snow']};
 function renderSettings(){ $('#nameIn').value=S.name;
   { const m=chaosMinutes(), f=chaosFactors(); $('#chaosInfo').textContent=isFinite(m)?`Right now ${S.name} acts out about every ${m<1?'<1':Math.round(m)} min: grudge ${Math.round(S.grudge)} (×${f.grudge.toFixed(1)}), friendship ${level()} (×${f.friendship.toFixed(1)})${f.bored>1?', bored (×2)':''}.`:'Mischief is off.'; }
   document.querySelectorAll('.seg[data-set]').forEach(sg=>{ const k=sg.dataset.set; sg.innerHTML=SETS[k].map(v=>`<button class="${S.settings[k]===v?'sel':''}" data-v="${v}">${v[0].toUpperCase()+v.slice(1)}</button>`).join(''); }); }
@@ -2295,6 +2494,7 @@ function applyServerConfig(cfg){
   if(cfg.ember) deepMerge(CONFIG,cfg.ember); if(cfg.ember&&cfg.ember.scenes) CONFIG.scenes=cfg.ember.scenes;
   Home.ents={};
   Home.init((cfg.devices||[]).map(d=>({entity_id:d.entity_id,name:d.name,room:d.room??null,icon:d.icon,remote:d.remote,controls:d.controls,state:'unavailable',attributes:{friendly_name:d.name||d.entity_id}})));
+  for(const id of labEntityIds()) if(!Home.get(id)) Home.init([{entity_id:id,room:'Lab',state:'unavailable',attributes:{friendly_name:id}}]);
   setConn(cfg.ha.status==='connected'?'Home Assistant':'Connecting…',cfg.ha.status==='connected');
   renderQuick(); updateHUD(); staticKey='';
 }

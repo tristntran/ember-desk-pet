@@ -188,17 +188,21 @@ impl Ha {
                 wanted.insert(v.to_string());
             }
         }
-        let mut props: Vec<&Value> = vec![&ember["props"]];
-        for r in ember["rooms"].as_object().into_iter().flat_map(|o| o.values()) {
-            props.push(&r["props"]);
-        }
-        for p in props {
-            for v in p.as_object().into_iter().flat_map(|o| o.values()) {
-                if let Some(v) = v.as_str() {
-                    wanted.insert(v.to_string());
+        // every entity named anywhere in the "ember" section (room props, the server closet's sensors…).
+        // Sensors are read-only: their domains aren't in CALL_DOMAINS, so they can be shown but never changed.
+        fn walk(v: &Value, out: &mut HashSet<String>) {
+            match v {
+                Value::String(x) => {
+                    let ok = x.split_once('.').is_some_and(|(d, o)| !d.is_empty() && !o.is_empty()
+                        && x.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.'));
+                    if ok && x.matches('.').count() == 1 { out.insert(x.clone()); }
                 }
+                Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+                Value::Object(o) => o.values().for_each(|x| walk(x, out)),
+                _ => {}
             }
         }
+        walk(&ember, &mut wanted);
         Ha {
             url: s(&ha["url"]).trim_end_matches('/').to_string(),
             token: s(&ha["token"]).to_string(),

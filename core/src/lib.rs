@@ -22,6 +22,7 @@ pub const BURNABLES: &[(&str, &[(i32, i32)])] = &[
     ("hearth", &[(56, 68), (104, 69), (24, 51), (7, 40), (41, 40), (132, 47), (80, 72)]),
     ("bedroom", &[(64, 66), (86, 69), (114, 43), (136, 44), (37, 41), (69, 41), (60, 63)]),
     ("porch", &[(100, 60), (78, 47), (14, 30), (122, 58), (60, 56), (144, 62)]), // clear of the train board (bottom-left)
+    ("lab", &[(88, 66), (104, 70), (122, 68), (18, 64), (60, 66), (136, 52)]),
 ];
 pub const FOODS: &[&str] = &["log", "pinecone", "wax", "oil", "pepper"];
 /// (toy, friendship level needed, seconds it lasts at most)

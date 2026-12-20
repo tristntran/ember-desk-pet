@@ -37,12 +37,26 @@ IR is one-way, so Home Assistant guesses whether the projector is on. If it gets
 
 **LG AC:** the built-in *LG ThinQ* integration works through LG's cloud and needs a personal access token from LG's ThinQ developer site. Ember itself stays off the internet either way, but Home Assistant will talk to LG. To keep everything local, learn the AC's IR remote in HAIR as a *climate* device instead. Most LG window and split ACs come with an IR remote.
 
+## Server closet (homelab monitor)
+The `#lab` room shows your network and homelab. It only reads sensors; nothing there can be switched.
+
+| Box | Integration | Gives you |
+|---|---|---|
+| UDM / UDM Pro | **UniFi Network** (built in). Use a *local* UniFi user, not a Ubiquiti cloud account | CPU, memory, temperature, uptime and state per UniFi device; Wi-Fi client counts; firmware updates |
+| Internet up/down | **Ping** (built in), pinging something reliable | a `binary_sensor` that's on while the internet works. UniFi Network has no WAN sensor of its own |
+| UniFi NAS (UNAS) | **UniFi Drive / UNAS** from HACS (`memphi2/ha-unifi-drive`, unofficial, local API) | storage used, pool status, drive health and temperatures, CPU temperature, updates |
+| Proxmox host | **Proxmox VE** (built in). Make a Proxmox user with the **PVEAuditor** role (read-only) | a running/stopped sensor per VM and container, node CPU and memory |
+| Host temperatures | **Glances** (built in), with Glances running on the Proxmox host | CPU temperature and other sensors Proxmox doesn't report |
+| UPS | **UniFi Network** for a UniFi UPS, or **NUT** for others | battery %, runtime |
+
+Then fill in `ember.lab` in `ember.json`: one entity id per line, and any VMs you want lamps for (up to 5 show on the shelf; all of them in the Lab panel). `limits` sets when Ember gets worried. Anything you leave out simply isn't shown.
+
 ## 3. A token for Ember
 1. In Home Assistant, make a new **non-admin** user called `ember`.
 2. Log in as that user → Profile → Security → **Long-lived access tokens** → Create.
 3. Copy it once; it's shown only once.
 
-Home Assistant tokens can't be limited to certain devices, so the Ember server does that itself: it only passes on actions for the devices listed in `ember.json`, never locks, alarms or anything else.
+Home Assistant tokens can't be limited to certain devices, so the Ember server does that itself: it only passes on actions for the devices listed in `ember.json`, never locks, alarms or anything else. Sensors (like the server closet's) can be read but never controlled.
 
 ## 4. ember.json (on the Pi)
 ```bash

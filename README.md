@@ -46,8 +46,9 @@ sudo cp server/ember.service /etc/systemd/system/ && sudo systemctl enable --now
 | `#hearth` | an ember on the logs, plus Mandoo the Maltese in her bed by the fire | lamp, lantern, candle, radio (music), karaoke machine (singer queue), Mandoo |
 | `#bedroom` | a little candle | floor lamp, ceiling fan (the AC), fairy lights |
 | `#porch` | the porch lantern | porch-light switch, thermometer (+ subway board) |
+| `#lab` | a flame on a fireproof mat in the server closet | the rack (UDM, switch, NAS, server, UPS) and a shelf of VM lamps: tap for the Lab panel |
 
-Getting around: tap the little signs in the bottom corners (bed = bedroom, flame = living room, door = front door), swipe left/right on the scene, or use the arrow keys. The house runs Bedroom ← Living room → Front door. A screen opened with a `#room` drifts back to that room after 3 idle minutes.
+Getting around: tap the little signs in the bottom corners (bed = bedroom, flame = living room, door = front door), swipe left/right on the scene, or use the arrow keys. The house runs Server closet ← Bedroom ← Living room → Front door. When something in the closet needs attention, the signs that lead there flash amber. A screen opened with a `#room` drifts back to that room after 3 idle minutes.
 
 ## Configure
 - Your devices, which prop controls what, and scenes: `ember.json` on the Pi (git-ignored, never served). See [HOME_ASSISTANT.md](HOME_ASSISTANT.md).

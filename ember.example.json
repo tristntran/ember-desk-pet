@@ -120,6 +120,13 @@
           "light.govee_porch",
           "media_player.living_room_apple_tv"
         ]
+      },
+      "lab": {
+        "props": {},
+        "quick": [
+          "climate.lg_air_conditioner",
+          "light.govee_strip"
+        ]
       }
     },
     "scenes": [
@@ -147,6 +154,58 @@
         "icon": "moon",
         "entity": "scene.good_night"
       }
-    ]
+    ],
+    "lab": {
+      "_readme": "Server closet (#lab). Change each id to the entity in Settings → Entities. Leave out anything you don't have. Sensors here are read-only.",
+      "router": {
+        "name": "UDM",
+        "wan": "binary_sensor.internet",
+        "clients": "sensor.home_wifi_clients",
+        "cpu": "sensor.udm_cpu_utilization",
+        "mem": "sensor.udm_memory_utilization",
+        "temp": "sensor.udm_temperature",
+        "update": "update.udm"
+      },
+      "nas": {
+        "name": "UniFi NAS",
+        "used": "sensor.unas_storage_used",
+        "pool": "sensor.unas_pool_status",
+        "temp": "sensor.unas_cpu_temperature",
+        "drives": "sensor.unas_drive_temperature",
+        "update": "update.unas"
+      },
+      "server": {
+        "name": "Homelab",
+        "cpu": "sensor.homelab_cpu",
+        "mem": "sensor.homelab_memory",
+        "temp": "sensor.homelab_cpu_temperature"
+      },
+      "ups": {
+        "name": "UPS",
+        "battery": "sensor.ups_battery",
+        "runtime": "sensor.ups_runtime"
+      },
+      "vms": [
+        {
+          "name": "Home Assistant",
+          "entity": "binary_sensor.vm_home_assistant"
+        },
+        {
+          "name": "Ember",
+          "entity": "binary_sensor.vm_ember"
+        },
+        {
+          "name": "Media",
+          "entity": "binary_sensor.vm_media"
+        }
+      ],
+      "limits": {
+        "cpu": 85,
+        "mem": 90,
+        "temp": 80,
+        "used": 90,
+        "battery": 40
+      }
+    }
   }
 }
