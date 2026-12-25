@@ -140,6 +140,11 @@ fn host_ok(host: &str, extra: &[String]) -> bool {
         || extra.iter().any(|e| e == &name)
 }
 
+/// With a house key set, every POST needs it except joining the karaoke queue, so guests can sign up.
+fn needs_key(path: &str) -> bool {
+    path != "/api/karaoke/join"
+}
+
 /// Compare secrets without revealing, through timing, how much of a guess was right.
 fn same_secret(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
@@ -603,7 +608,7 @@ fn handle(app: &App, req: &mut Request) -> Resp {
                 return err(403, "requests from other websites aren't allowed");
             }
         }
-        if !app.cfg.api_token.is_empty() && !same_secret(header(req, "X-Ember-Token").unwrap_or(""), &app.cfg.api_token) {
+        if !app.cfg.api_token.is_empty() && needs_key(&path) && !same_secret(header(req, "X-Ember-Token").unwrap_or(""), &app.cfg.api_token) {
             return err(401, "missing or wrong X-Ember-Token");
         }
         let mut raw = Vec::new();
@@ -970,6 +975,12 @@ mod tests {
         assert!(host_ok("192.168.1.5:8080", &[]) && host_ok("ember.local:8080", &[]) && host_ok("ember", &[]));
         assert!(!host_ok("evil.example.com", &[]) && !host_ok("ember.local.evil.com:8080", &[]));
         assert!(host_ok("ember.mine.com", &["ember.mine.com".into()]));
+    }
+    #[test]
+    fn guests_can_only_join_karaoke() {
+        assert!(!needs_key("/api/karaoke/join"));
+        for p in ["/api/karaoke/next", "/api/karaoke/remove", "/api/karaoke/clear", "/api/karaoke/join/", "/api/act", "/api/pet/feed",
+                  "/api/ha/call", "/api/devices/light.desk/toggle"] { assert!(needs_key(p), "{p}"); }
     }
     #[test]
     fn helpers() {

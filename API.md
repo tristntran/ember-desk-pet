@@ -107,6 +107,6 @@ Built in, always on:
 - **No internet except the train board:** the MTA feed is the server's only internet traffic; `"trains": false` in `ember.json` turns that off.
 
 Optional:
-- **House key:** set `"api_token": "a long random word"` in `ember.json` (or `EMBER_API_TOKEN`), and nobody can control anything without it. Open each screen once as `http://<pi>:8080/?key=…#hearth`; it's remembered on that device. The phone remote asks for it. Scripts send the header `X-Ember-Token`. This covers every `POST`, so karaoke guests need it too. Reading stays open, and the key travels unencrypted on your network.
+- **House key:** set `"api_token": "a long random word"` in `ember.json` (or `EMBER_API_TOKEN`), and nobody can control anything without it. Open each screen once as `http://<pi>:8080/?key=…#hearth`; it's remembered on that device. The phone remote asks for it. Scripts send the header `X-Ember-Token`. This covers every `POST` except `/api/karaoke/join`, so guests can sign up to sing without it (skipping, removing and clearing singers still need it). Reading stays open, and the key travels unencrypted on your network.
 - **This machine only:** set `EMBER_HOST=127.0.0.1`.
 - **Firewall:** DNS rules don't stop someone from using the Pi's IP address directly. A firewall rule or a separate Wi-Fi network does.
