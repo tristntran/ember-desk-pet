@@ -20,11 +20,12 @@ use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Cursor, Read};
-use std::net::{IpAddr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::path::PathBuf;
 use ember_core::{Brain, Local};
 use std::io::Write;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -37,13 +38,27 @@ const DEVICE_SERVICES: &[&str] = &[
     "color", "mute", "next", "pause", "play", "play_pause", "press", "previous", "select_source", "set_fan_mode",
     "set_hvac_mode", "set_temperature", "toggle", "turn_off", "turn_on", "volume_down", "volume_set", "volume_up",
 ];
-const DATA_KEYS: &[&str] = &[
-    "brightness_pct", "rgb_color", "color_temp_kelvin", "temperature", "hvac_mode", "fan_mode", "volume_level",
-    "source", "is_volume_muted",
+/// Everything Ember may ask Home Assistant to do: (domain, services, data keys besides entity_id).
+/// Anything else is refused. In particular: a script's own name is also a service (`script.unlock_door`), and
+/// `area_id`/`device_id`/`label_id`/`floor_id` in the data would reach devices that aren't in ember.json.
+const ALLOWED_CALLS: &[(&str, &[&str], &[&str])] = &[
+    ("light", &["turn_on", "turn_off", "toggle"], &["brightness", "brightness_pct", "rgb_color", "color_temp_kelvin", "transition"]),
+    ("climate", &["turn_on", "turn_off", "set_temperature", "set_hvac_mode", "set_fan_mode"], &["temperature", "hvac_mode", "fan_mode"]),
+    ("media_player", &["turn_on", "turn_off", "toggle", "media_play_pause", "media_play", "media_pause", "media_stop", "media_next_track",
+        "media_previous_track", "volume_up", "volume_down", "volume_set", "volume_mute", "select_source"], &["volume_level", "is_volume_muted", "source"]),
+    ("remote", &["turn_on", "turn_off", "send_command"], &["command"]),
+    ("button", &["press"], &[]),
+    ("switch", &["turn_on", "turn_off", "toggle"], &[]),
+    ("fan", &["turn_on", "turn_off", "toggle"], &[]),
+    ("input_boolean", &["turn_on", "turn_off", "toggle"], &[]),
+    ("scene", &["turn_on"], &["transition"]),
+    ("script", &["turn_on", "turn_off"], &[]),
 ];
-const CALL_DOMAINS: &[&str] = &[
-    "light", "climate", "media_player", "remote", "button", "switch", "fan", "scene", "script", "input_boolean",
-];
+/// Attributes that carry Home Assistant access tokens (artwork and camera links): never passed on to screens.
+const SECRET_ATTRS: &[&str] = &["access_token", "entity_picture", "entity_picture_local"];
+/// Live-update connections open at once, and how many updates one may fall behind before it's dropped.
+const MAX_STREAMS: usize = 32;
+const STREAM_BACKLOG: usize = 16;
 const FEEDS: &[&str] = &["gtfs", "gtfs-ace", "gtfs-bdfm", "gtfs-g", "gtfs-jz", "gtfs-nqrw", "gtfs-l", "gtfs-si"];
 const MTA_BASE: &str = "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2F";
 const STATIC_FILES: &[(&str, &str, &str)] = &[
@@ -125,6 +140,31 @@ fn host_ok(host: &str, extra: &[String]) -> bool {
         || extra.iter().any(|e| e == &name)
 }
 
+/// Compare secrets without revealing, through timing, how much of a guess was right.
+fn same_secret(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+/// `http://host:port` of a URL, if it's safe to put in a response header.
+fn origin_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let host = rest.split('/').next().unwrap_or("");
+    let ok = matches!(scheme, "http" | "https") && !host.is_empty()
+        && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'));
+    ok.then(|| format!("{scheme}://{host}"))
+}
+
+/// Resolves names for the Home Assistant connection and refuses anything off the local network. It runs for
+/// every new connection, so the token can't leave even if the name later starts pointing somewhere else.
+fn resolve_local(netloc: &str) -> std::io::Result<Vec<SocketAddr>> {
+    let addrs: Vec<SocketAddr> = netloc.to_socket_addrs()?.collect();
+    if addrs.is_empty() || addrs.iter().any(|a| !is_local_ip(a.ip())) {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied,
+            format!("{netloc} isn't on your local network; refusing to send the token there")));
+    }
+    Ok(addrs)
+}
+
 fn lan_url(port: u16) -> String {
     let ip = UdpSocket::bind("0.0.0.0:0")
         .and_then(|s| s.connect("10.255.255.255:1").map(|_| s)) // no packets are sent
@@ -144,6 +184,8 @@ struct Settings {
     state_file: PathBuf,
     api_domains: Vec<String>,
     api_token: String,
+    /// who may show Ember in a frame (Home Assistant dashboards); everyone else can't, which stops clickjacking
+    frame_policy: String,
     hostnames: Vec<String>,
     trains: bool,
 }
@@ -157,12 +199,13 @@ struct Ha {
     poll: Duration,
     devices: Vec<Value>,
     ember: Value,
+    /// may be read (shown on screens)
     wanted: HashSet<String>,
+    /// may be controlled: `wanted` minus what only the server closet mentions
+    controllable: HashSet<String>,
     agent: ureq::Agent,
     live: Mutex<(Vec<Value>, String)>, // (entities, status)
     wake: (Mutex<bool>, Condvar),
-    /// set only after the address passed the local-network check
-    active: std::sync::atomic::AtomicBool,
 }
 
 impl Ha {
@@ -189,7 +232,7 @@ impl Ha {
             }
         }
         // every entity named anywhere in the "ember" section (room props, the server closet's sensors…).
-        // Sensors are read-only: their domains aren't in CALL_DOMAINS, so they can be shown but never changed.
+        // Sensors are read-only: their domains aren't in ALLOWED_CALLS, so they can be shown but never changed.
         fn walk(v: &Value, out: &mut HashSet<String>) {
             match v {
                 Value::String(x) => {
@@ -202,7 +245,12 @@ impl Ha {
                 _ => {}
             }
         }
-        walk(&ember, &mut wanted);
+        // The server closet ("lab") is for looking only, whatever kind of entity is listed there.
+        let mut house = ember.clone();
+        let lab = house.as_object_mut().and_then(|o| o.remove("lab")).unwrap_or_default();
+        walk(&house, &mut wanted);
+        let controllable = wanted.clone();
+        walk(&lab, &mut wanted);
         Ha {
             url: s(&ha["url"]).trim_end_matches('/').to_string(),
             token: s(&ha["token"]).to_string(),
@@ -210,36 +258,17 @@ impl Ha {
             devices,
             ember,
             wanted,
-            agent: ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).redirects(0).build(),
+            controllable,
+            agent: ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(4)).timeout(Duration::from_secs(10))
+                .redirects(0).resolver(resolve_local).build(),
             live: Mutex::new((vec![], "not configured".into())),
             wake: (Mutex::new(false), Condvar::new()),
-            active: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
-    fn filled_in(&self) -> bool {
-        !self.url.is_empty() && !self.token.is_empty() && !self.token.starts_with("PASTE")
-    }
-    /// True only when filled in AND the address is on your network.
+    /// Filled in with a usable address. Whether it's reachable is in `live.1`.
     fn configured(&self) -> bool {
-        self.active.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// Refuse to send the token anywhere but your own network.
-    fn check_local(&self) -> Result<(), String> {
-        let rest = self
-            .url
-            .strip_prefix("http://")
-            .map(|r| (r, 80))
-            .or_else(|| self.url.strip_prefix("https://").map(|r| (r, 443)))
-            .ok_or("home_assistant.url must start with http:// or https://")?;
-        let hostport = rest.0.split('/').next().unwrap_or("");
-        let target = if hostport.contains(':') && !hostport.ends_with(']') { hostport.to_string() } else { format!("{hostport}:{}", rest.1) };
-        let addrs: Vec<_> = target.to_socket_addrs().map_err(|e| format!("can't resolve {hostport}: {e}"))?.collect();
-        if addrs.is_empty() || addrs.iter().any(|a| !is_local_ip(a.ip())) {
-            return Err(format!("{hostport} isn't on your local network; refusing to send the token there"));
-        }
-        Ok(())
+        origin_of(&self.url).is_some() && !self.token.is_empty() && !self.token.starts_with("PASTE")
     }
 
     fn get(&self, path: &str) -> Result<Value, String> {
@@ -253,8 +282,11 @@ impl Ha {
     }
 
     fn poll_loop(self: Arc<Self>) {
+        let mut fails = 0u32;
         loop {
             let res = self.get("/api/states");
+            let rejected = matches!(&res, Err(e) if e.contains("(401)"));
+            fails = if res.is_ok() { 0 } else { fails.saturating_add(1) };
             {
                 let mut live = lock(&self.live);
                 match res {
@@ -262,31 +294,45 @@ impl Ha {
                         live.0 = all
                             .into_iter()
                             .filter(|e| self.wanted.contains(s(&e["entity_id"])))
-                            .map(|e| json!({"entity_id": e["entity_id"], "state": e["state"], "attributes": e["attributes"]}))
+                            .map(|e| json!({"entity_id": e["entity_id"], "state": e["state"], "attributes": public_attrs(&e["attributes"])}))
                             .collect();
+                        if live.1 != "connected" { println!("Home Assistant: connected"); }
                         live.1 = "connected".into();
                     }
                     Ok(_) => live.1 = "unexpected reply from Home Assistant".into(),
-                    Err(e) => live.1 = format!("can't reach Home Assistant ({e})"),
+                    Err(e) => {
+                        let msg = format!("can't reach Home Assistant ({e})");
+                        if live.1 != msg { eprintln!("!! {msg}"); }
+                        live.1 = msg;
+                    }
                 }
             }
             let (m, cv) = &self.wake;
             let g = lock(m);
-            let (mut g, _) = cv.wait_timeout_while(g, self.poll, |woken| !*woken).unwrap_or_else(|e| e.into_inner());
+            // Keep trying forever, but ease off. A rejected token waits longest: Home Assistant reports every bad
+            // login to its owner and may ban the address that keeps making them.
+            let wait = if rejected { Duration::from_secs(60) } else { (self.poll * (1 << fails.min(5))).min(self.poll.max(Duration::from_secs(30))) };
+            let (mut g, _) = cv.wait_timeout_while(g, wait, |woken| !*woken).unwrap_or_else(|e| e.into_inner());
             *g = false;
         }
     }
 
-    fn call(&self, dom: &str, service: &str, data: &Value) -> Result<(), (u16, String)> {
-        if !self.configured() {
-            return Err((503, "Home Assistant isn't connected".into()));
-        }
-        if !CALL_DOMAINS.contains(&dom) {
+    /// Is this exactly a button from a tile's "controls" in ember.json? Those may carry extra data the owner wrote.
+    fn is_configured_control(&self, action: &str, data: &Value) -> bool {
+        self.devices.iter().any(|d| {
+            d["controls"].as_array().into_iter().flatten().any(|c| {
+                let mut want = c["data"].as_object().cloned().unwrap_or_default();
+                want.insert("entity_id".into(), if c["entity"].is_string() { c["entity"].clone() } else { d["entity_id"].clone() });
+                c["service"] == action && *data == Value::Object(want)
+            })
+        })
+    }
+
+    /// The gatekeeper: every action sent to Home Assistant passes through here.
+    fn check_call(&self, dom: &str, service: &str, data: &Value) -> Result<(), (u16, String)> {
+        let Some((_, services, keys)) = ALLOWED_CALLS.iter().find(|(d, _, _)| *d == dom) else {
             return Err((400, format!("'{dom}' actions aren't allowed")));
-        }
-        if service.is_empty() || !service.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
-            return Err((400, "bad service name".into()));
-        }
+        };
         let ids: Vec<&str> = match &data["entity_id"] {
             Value::String(x) => vec![x.as_str()],
             Value::Array(a) => a.iter().map(s).collect(),
@@ -295,9 +341,30 @@ impl Ha {
         if ids.is_empty() {
             return Err((400, "entity_id is required".into()));
         }
-        if let Some(bad) = ids.iter().find(|i| !self.wanted.contains(**i)) {
-            return Err((400, format!("{bad} isn't in ember.json")));
+        if let Some(bad) = ids.iter().find(|i| !self.controllable.contains(**i)) {
+            return Err((400, if self.wanted.contains(*bad) { format!("{bad} is read-only") } else { format!("{bad} isn't in ember.json") }));
         }
+        if let Some(bad) = ids.iter().find(|i| domain(i) != dom) {
+            return Err((400, format!("{bad} isn't a {dom}")));
+        }
+        let name_ok = !service.is_empty() && service.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        if name_ok && dom != "script" && self.is_configured_control(&format!("{dom}.{service}"), data) {
+            return Ok(());
+        }
+        if !services.contains(&service) {
+            return Err((400, format!("'{dom}.{service}' isn't allowed")));
+        }
+        if let Some(bad) = data.as_object().into_iter().flatten().map(|(k, _)| k).find(|k| *k != "entity_id" && !keys.contains(&k.as_str())) {
+            return Err((400, format!("'{bad}' isn't allowed with {dom}.{service}")));
+        }
+        Ok(())
+    }
+
+    fn call(&self, dom: &str, service: &str, data: &Value) -> Result<(), (u16, String)> {
+        if !self.configured() {
+            return Err((503, "Home Assistant isn't connected".into()));
+        }
+        self.check_call(dom, service, data)?;
         self.agent
             .post(&format!("{}/api/services/{dom}/{service}", self.url))
             .set("Authorization", &format!("Bearer {}", self.token))
@@ -394,11 +461,17 @@ impl Ha {
     }
 }
 
+fn public_attrs(a: &Value) -> Value {
+    let mut a = a.clone();
+    if let Some(m) = a.as_object_mut() { m.retain(|k, _| !SECRET_ATTRS.contains(&k.as_str())); }
+    a
+}
+
 fn ha_err(e: ureq::Error) -> String {
     match e {
         ureq::Error::Status(401, _) => "the token was rejected (401)".into(),
         ureq::Error::Status(c, r) => format!("HTTP {c}: {}", r.into_string().unwrap_or_default().chars().take(200).collect::<String>()),
-        ureq::Error::Transport(t) => t.to_string(),
+        ureq::Error::Transport(t) => std::error::Error::source(&t).map(|e| e.to_string()).unwrap_or_else(|| t.to_string()),
     }
 }
 
@@ -421,7 +494,8 @@ struct App {
     ha: Arc<Ha>,
     brain: Mutex<Brain>,
     karaoke: Mutex<Value>,
-    subs: Mutex<Vec<Sender<Arc<String>>>>,
+    subs: Mutex<Vec<SyncSender<Arc<String>>>>,
+    streams: AtomicUsize,
     sent_seq: Mutex<u64>,
     last_disk: Mutex<f64>,
     mta: Mutex<HashMap<String, (Instant, Vec<u8>)>>,
@@ -456,7 +530,7 @@ impl App {
         let (msg, seq) = self.message(Some(*sent));
         *sent = seq;
         let msg = Arc::new(msg);
-        lock(&self.subs).retain(|tx| tx.send(msg.clone()).is_ok());
+        lock(&self.subs).retain(|tx| tx.try_send(msg.clone()).is_ok());
     }
 
     fn act(&self, action: Value) -> Value {
@@ -529,7 +603,7 @@ fn handle(app: &App, req: &mut Request) -> Resp {
                 return err(403, "requests from other websites aren't allowed");
             }
         }
-        if !app.cfg.api_token.is_empty() && header(req, "X-Ember-Token") != Some(app.cfg.api_token.as_str()) {
+        if !app.cfg.api_token.is_empty() && !same_secret(header(req, "X-Ember-Token").unwrap_or(""), &app.cfg.api_token) {
             return err(401, "missing or wrong X-Ember-Token");
         }
         let mut raw = Vec::new();
@@ -547,10 +621,19 @@ fn handle(app: &App, req: &mut Request) -> Resp {
 
 /// Live updates: `text/event-stream`, one `data:` line per change, a comment every 15 s to keep it open.
 fn stream(app: Arc<App>, req: Request) {
-    let (tx, rx): (Sender<Arc<String>>, Receiver<Arc<String>>) = mpsc::channel();
+    if app.streams.fetch_add(1, Ordering::SeqCst) >= MAX_STREAMS {
+        app.streams.fetch_sub(1, Ordering::SeqCst);
+        let _ = req.respond(err(503, "too many screens are connected"));
+        return;
+    }
+    // Bounded, so a screen that stops reading is dropped (it reconnects) instead of filling the Pi's memory.
+    let (tx, rx): (SyncSender<Arc<String>>, Receiver<Arc<String>>) = mpsc::sync_channel(STREAM_BACKLOG);
+    lock(&app.subs).push(tx); // before the first snapshot, so nothing falls in between
     let (first, _) = app.message(None);
-    lock(&app.subs).push(tx);
     thread::spawn(move || {
+        struct Slot(Arc<App>);
+        impl Drop for Slot { fn drop(&mut self) { self.0.streams.fetch_sub(1, Ordering::SeqCst); } }
+        let _slot = Slot(app);
         let mut w = req.into_writer();
         let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\n";
         if w.write_all(head.as_bytes()).and_then(|_| w.write_all(format!("retry: 2000\ndata: {first}\n\n").as_bytes())).and_then(|_| w.flush()).is_err() { return; }
@@ -609,7 +692,9 @@ fn get(app: &App, p: &str, _query: &str) -> Resp {
     // ---- static files: only the page files, never state/config/source ----
     if let Some((_, file, ctype)) = STATIC_FILES.iter().find(|(u, _, _)| *u == p) {
         return match fs::read(app.cfg.dir.join(file)) {
-            Ok(b) => Response::from_data(b).with_header(hdr("Content-Type", ctype)).with_header(hdr("Cache-Control", "no-cache")),
+            Ok(b) => Response::from_data(b).with_header(hdr("Content-Type", ctype)).with_header(hdr("Cache-Control", "no-cache"))
+                .with_header(hdr("Content-Security-Policy", &app.cfg.frame_policy)).with_header(hdr("X-Content-Type-Options", "nosniff"))
+                .with_header(hdr("Referrer-Policy", "no-referrer")),
             Err(_) => err(404, "not found"),
         };
     }
@@ -713,7 +798,6 @@ fn post(app: &App, p: &str, body: &Value) -> Resp {
         for (d, sv, data) in calls {
             if let Err((c, m)) = ha.call(&d, &sv, &data) { return err(c, m); }
         }
-        let _ = DATA_KEYS; // (kept for reference: the body keys translate() reads)
         return reply(200, json!({"ok": true, "by": by}));
     }
     err(404, "not found")
@@ -733,26 +817,34 @@ fn main() {
         state_file: PathBuf::from(env("EMBER_STATE", &dir.join("ember_state.json").to_string_lossy())),
         api_domains: env("EMBER_API_DOMAINS", "light,climate,media_player,button,switch")
             .split(',').map(|d| d.trim().to_string()).filter(|d| !d.is_empty()).collect(),
-        api_token: env("EMBER_API_TOKEN", ""),
+        api_token: env("EMBER_API_TOKEN", s(&cfg_json["api_token"])),
+        frame_policy: {
+            let hosts = [&cfg_json["home_assistant"]["url"]].into_iter().chain(cfg_json["embed_from"].as_array().into_iter().flatten());
+            let hosts: Vec<String> = hosts.filter_map(|u| origin_of(s(u))).collect();
+            format!("frame-ancestors 'self' {}", hosts.join(" "))
+        },
         hostnames: env("EMBER_HOSTNAMES", "").split(',').map(|d| d.trim().to_ascii_lowercase()).filter(|d| !d.is_empty()).collect(),
         trains: cfg_json["trains"].as_bool().unwrap_or(true),
         dir,
     };
 
     let ha = Arc::new(Ha::new(&cfg_json));
-    if ha.filled_in() {
-        match ha.check_local() {
-            Ok(()) => {
-                ha.active.store(true, std::sync::atomic::Ordering::SeqCst);
-                let h = ha.clone();
-                thread::spawn(move || h.poll_loop());
-                println!("Home Assistant: {}  ({} devices from {})", ha.url, ha.devices.len(), config_file.display());
-            }
-            Err(e) => { eprintln!("!! Home Assistant bridge disabled: {e}"); lock(&ha.live).1 = e; }
+    #[cfg(unix)]
+    if let Ok(m) = fs::metadata(&config_file) {
+        use std::os::unix::fs::PermissionsExt;
+        if m.permissions().mode() & 0o077 != 0 {
+            eprintln!("!! other users of this machine can read {0}, which holds your token. Run: chmod 600 {0}", config_file.display());
         }
+    }
+    if ha.configured() {
+        lock(&ha.live).1 = "connecting".into();
+        let h = ha.clone();
+        thread::spawn(move || h.poll_loop());
+        println!("Home Assistant: {}  ({} devices from {})", ha.url, ha.devices.len(), config_file.display());
     } else {
         println!("Home Assistant: not set up (demo devices). Copy ember.example.json to ember.json to connect.");
     }
+    println!("  House controls: {}", if settings.api_token.is_empty() { "open to everyone on your network (set \"api_token\" in ember.json to require a key)" } else { "need the key" });
 
     // Ember's saved state ("brain"; older servers saved the page's state as "full")
     let saved: Value = fs::read_to_string(&settings.state_file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -769,7 +861,7 @@ fn main() {
 
     let seq = brain.s.seq;
     let app = Arc::new(App {
-        cfg: settings, ha, brain: Mutex::new(brain), karaoke: Mutex::new(karaoke), subs: Mutex::new(vec![]), sent_seq: Mutex::new(seq),
+        cfg: settings, ha, brain: Mutex::new(brain), karaoke: Mutex::new(karaoke), subs: Mutex::new(vec![]), streams: AtomicUsize::new(0), sent_seq: Mutex::new(seq),
         last_disk: Mutex::new(0.0), mta: Mutex::new(HashMap::new()), web: ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).build(),
     });
 
@@ -806,4 +898,86 @@ fn main() {
         })
         .collect();
     for w in workers { let _ = w.join(); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ha() -> Ha {
+        Ha::new(&json!({
+            "home_assistant": {"url": "http://192.168.1.20:8123", "token": "t"},
+            "devices": [
+                {"entity_id": "light.desk"},
+                {"entity_id": "media_player.tv", "remote": "remote.tv",
+                 "controls": [{"label": "Sleep", "service": "remote.send_command", "entity": "remote.tv", "data": {"command": "suspend", "num_repeats": 2}}]},
+                {"entity_id": "lock.front_door"}],
+            "ember": {"scenes": [{"entity": "script.movie"}], "lab": {"vms": [{"entity": "switch.nas_plug"}], "router": {"cpu": "sensor.cpu"}}}
+        }))
+    }
+    fn allowed(dom: &str, sv: &str, data: Value) -> bool { ha().check_call(dom, sv, &data).is_ok() }
+
+    #[test]
+    fn normal_controls_work() {
+        assert!(allowed("light", "turn_on", json!({"entity_id": "light.desk", "brightness_pct": 40})));
+        assert!(allowed("light", "turn_off", json!({"entity_id": ["light.desk"]})));
+        assert!(allowed("media_player", "volume_set", json!({"entity_id": "media_player.tv", "volume_level": 0.2})));
+        assert!(allowed("remote", "send_command", json!({"entity_id": "remote.tv", "command": "wakeup"})));
+        assert!(allowed("script", "turn_on", json!({"entity_id": "script.movie"})));
+    }
+    #[test]
+    fn a_script_name_is_not_a_service() {
+        assert!(!allowed("script", "unlock_everything", json!({"entity_id": "light.desk"})));
+        assert!(!allowed("script", "unlock_everything", json!({"entity_id": "script.movie"})));
+        assert!(!allowed("script", "turn_on", json!({"entity_id": "script.movie", "variables": {"door": "front"}})));
+    }
+    #[test]
+    fn other_targets_cannot_be_smuggled_in() {
+        for k in ["area_id", "device_id", "label_id", "floor_id"] {
+            assert!(!allowed("light", "turn_off", json!({"entity_id": "light.desk", k: "x"})), "{k}");
+        }
+        assert!(!allowed("light", "turn_off", json!({"entity_id": ["light.desk", "light.other"]})));
+        assert!(!allowed("light", "turn_off", json!({"entity_id": "all"})));
+        assert!(!allowed("light", "turn_off", json!({})));
+    }
+    #[test]
+    fn locks_and_dangerous_services_stay_out() {
+        assert!(!allowed("lock", "unlock", json!({"entity_id": "lock.front_door"})));
+        assert!(!allowed("light", "turn_on", json!({"entity_id": "lock.front_door"})));
+        assert!(!allowed("scene", "apply", json!({"entity_id": "script.movie", "entities": {"lock.front_door": "unlocked"}})));
+        assert!(!allowed("media_player", "play_media", json!({"entity_id": "media_player.tv", "media_content_id": "http://x"})));
+        assert!(!allowed("homeassistant", "restart", json!({"entity_id": "light.desk"})));
+    }
+    #[test]
+    fn the_server_closet_is_read_only() {
+        assert!(ha().wanted.contains("switch.nas_plug") && ha().wanted.contains("sensor.cpu"));
+        assert!(!allowed("switch", "turn_off", json!({"entity_id": "switch.nas_plug"})));
+    }
+    #[test]
+    fn tile_controls_may_only_send_what_ember_json_says() {
+        assert!(allowed("remote", "send_command", json!({"entity_id": "remote.tv", "command": "suspend", "num_repeats": 2})));
+        assert!(!allowed("remote", "send_command", json!({"entity_id": "remote.tv", "command": "suspend", "num_repeats": 99})));
+    }
+    #[test]
+    fn the_token_only_goes_to_local_addresses() {
+        assert!(resolve_local("127.0.0.1:8123").is_ok());
+        assert!(resolve_local("192.168.1.20:8123").is_ok());
+        assert!(resolve_local("8.8.8.8:80").is_err());
+        assert!(resolve_local("[2001:4860:4860::8888]:80").is_err());
+    }
+    #[test]
+    fn strangers_hosts_are_refused() {
+        assert!(host_ok("192.168.1.5:8080", &[]) && host_ok("ember.local:8080", &[]) && host_ok("ember", &[]));
+        assert!(!host_ok("evil.example.com", &[]) && !host_ok("ember.local.evil.com:8080", &[]));
+        assert!(host_ok("ember.mine.com", &["ember.mine.com".into()]));
+    }
+    #[test]
+    fn helpers() {
+        assert!(same_secret("abc", "abc") && !same_secret("abc", "abd") && !same_secret("abc", ""));
+        assert_eq!(origin_of("http://192.168.1.20:8123/x").as_deref(), Some("http://192.168.1.20:8123"));
+        assert_eq!(origin_of("http://a; script-src *"), None);
+        assert_eq!(origin_of("javascript:alert(1)"), None);
+        let a = public_attrs(&json!({"entity_picture": "/x?token=1", "access_token": "t", "volume_level": 1}));
+        assert_eq!(a, json!({"volume_level": 1}));
+    }
 }

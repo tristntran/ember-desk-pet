@@ -7,3 +7,7 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true
+
+# tiny_http 0.12.0 with a one-line fix so bursts of connections don't hang (see "EMBER PATCH" in util/task_pool.rs)
+[patch.crates-io]
+tiny_http = { path = "server/vendor/tiny_http" }

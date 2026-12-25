@@ -8,7 +8,7 @@ Ember is a little fire spirit that lives in your house, controls your Home Assis
 ./ember-server                    # serves the screens, stores Ember's state, Home Assistant bridge, LAN API
 chromium-browser --kiosk http://localhost:8080/#hearth     # or #bedroom, #porch
 ```
-- Other screens on the network: `http://<pi>:8080/#bedroom`. They mirror the Ember on the main screen.
+- Other screens on the network: `http://<pi>:8080/#bedroom`. Every screen shows the same Ember, which lives in the server.
 - Phone remote for anyone on your network: `http://<pi>:8080/remote`
 - API for scripts and other apps: see [API.md](API.md).
 - Connecting your devices: see [HOME_ASSISTANT.md](HOME_ASSISTANT.md).
@@ -21,6 +21,7 @@ A small Rust program in [`server/`](server/) (one ~2 MB file, three dependencies
 - Requests to a hostname that isn't local are refused. This blocks "DNS rebinding", a trick that lets a website reach devices on your Wi-Fi.
 - Commands sent by other websites' pages are refused, so a page someone opens on your Wi-Fi can't control the house.
 - The Home Assistant token stays on the Pi, and is only ever sent to a local address.
+- It only passes everyday actions for the devices you list to Home Assistant, and can ask for a house key first (`api_token`).
 - Its only internet use is the MTA train feed. Set `"trains": false` in `ember.json` and it uses none.
 
 ### Get the program

@@ -13,6 +13,7 @@ ExecStart=/home/pi/ember/ember-server
 Restart=on-failure
 RestartSec=3
 # lock it down: it can only write its own state file
+UMask=0077
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=read-only

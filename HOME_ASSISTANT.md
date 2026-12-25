@@ -56,7 +56,7 @@ Then fill in `ember.lab` in `ember.json`: one entity id per line, and any VMs yo
 2. Log in as that user → Profile → Security → **Long-lived access tokens** → Create.
 3. Copy it once; it's shown only once.
 
-Home Assistant tokens can't be limited to certain devices, so the Ember server does that itself: it only passes on actions for the devices listed in `ember.json`, never locks, alarms or anything else. Sensors (like the server closet's) can be read but never controlled.
+Home Assistant tokens can't be limited to certain devices, so the Ember server does that itself: it only passes on everyday actions (on/off, brightness, volume…) for the devices listed in `ember.json`, never locks or alarms. **Scenes and scripts are the exception:** they do whatever you wrote in them, so don't list one that unlocks something unless you want every screen to be able to. Sensors (like the server closet's) can be read but never controlled.
 
 ## 4. ember.json (on the Pi)
 ```bash
@@ -70,14 +70,24 @@ cp ember.example.json ember.json && chmod 600 ember.json && nano ember.json
   - `controls`: extra buttons on its tile, e.g. `{"label":"Input","service":"button.press","entity":"button.projector_input"}`.
 - `ember.rooms.<room>.props`: which device each thing in the room controls (the hearth lamp, the bedroom fan, the porch light…). `quick` sets the two bottom-bar shortcuts.
 - `ember.scenes`: the four scene buttons. Point them at your `scene.*` or `script.*` entities.
+- `api_token` (recommended if guests use your Wi-Fi): a key that screens and phones need before they can control anything. See *House key* in [API.md](API.md).
 - `trains`: `false` turns off the subway board and the server's only internet use.
 
 Restart the server (`sudo systemctl restart ember`). The Home panel shows **Home Assistant** in green when it's connected. If it says *HA offline*, the reason is at `http://<pi>:8080/api/config`.
 
+If Home Assistant is off or still starting, Ember keeps trying and connects when it's back. No restart needed.
+
+## 5. Ember inside Home Assistant (optional)
+[`homeassistant/ember.yaml`](homeassistant/ember.yaml) adds Ember to Home Assistant: mood, the four bars, fires, misbehaving, asleep and focus-session sensors, Feed/Pet/Spray buttons, and a `rest_command.ember` action for automations. Setup steps are at the top of the file.
+
+To put Ember on a dashboard, add a **Webpage** card with `http://<pi>:8080/remote`. This works from the address in `home_assistant.url`; list other addresses you use in `embed_from`. If you open Home Assistant over `https`, browsers won't show Ember's `http` page inside it.
+
 ## Troubleshooting
 | Symptom | Fix |
 |---|---|
-| `the token was rejected (401)` | Make a new token; check you pasted all of it |
+| `the token was rejected (401)` | Make a new token; check you pasted all of it, then restart the server |
+| `isn't allowed` or `is read-only` | Ember only passes on everyday actions, and never controls what only the server closet lists |
+| `This screen needs the house key` | Open it once as `http://<pi>:8080/?key=<api_token>` |
 | `isn't on your local network` | `home_assistant.url` points outside your LAN. Use the Home Assistant box's local IP |
 | A device shows *Off* and won't respond | Its `entity_id` in `ember.json` doesn't match Home Assistant's |
 | Projector or speakers out of sync | IR can't report state. Press power on the tile once to resync |

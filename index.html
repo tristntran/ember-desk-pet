@@ -659,12 +659,13 @@ function createHABackend({url,token}){
     if(!ws||ws.readyState!==1){ toast('Home Assistant is offline'); return Promise.resolve(null); }
     return send({type:'call_service',domain,service,service_data:rest,target:entity_id?{entity_id}:undefined}); } };
 }
+// names, song titles and states come from outside (Home Assistant, guests' phones): always escape them in HTML
+function esc(t){ return String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function setConn(text,ok){ const el=$('#conn'); if(el){ el.textContent=text; el.classList.toggle('ok',!!ok); } }
 let backend = CONFIG.ha.enabled ? createHABackend(CONFIG.ha) : MockBackend;
 // When the Pi is connected to Home Assistant, everything goes through it (the token stays on the Pi).
 const ServerBackend={ async callService(domain,service,data={}){
-  try{ const r=await fetch('/api/ha/call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({domain,service,data})}); const j=await r.json();
-    if(!r.ok){ toast(j.error||'Home Assistant error'); return null; } NET.haPull=0; return j; }catch(e){ toast("Can't reach the Pi"); return null; } } };
+  try{ const j=await api('/api/ha/call',{domain,service,data}); if(j.error){ toast(j.error); return null; } NET.haPull=0; return j; }catch(e){ toast("Can't reach the Pi"); return null; } } };
 if(!CONFIG.ha.enabled) setConn('Demo mode',false);
 
 const dom=id=>id.split('.')[0];
@@ -1155,13 +1156,13 @@ function walkTo(x,then,speed=22){ if(!mobile()){ if(then) then(); return; } pet.
 function busy(){ return ['eat','play','tidy','mischief','cowork'].includes(pet.state)||(pet.state==='walk'&&pet.onArrive); }
 function lowestNeed(){ let k=null,v=101; for(const n of ['fuel','joy','rest','tidy']) if(st()[n]<v){v=st()[n];k=n;} return {k,v}; }
 const NEED_ICON={fuel:'log',joy:'spark',rest:'moon',tidy:'broom'};
-function addFP(n){ S.fp=clamp(S.fp+n,0,1000); }
+function addFP(n){ if(NET.on) return; S.fp=clamp(S.fp+n,0,1000); }
 function porchDim(){ return R.pet==='lantern'&&!on(RP('porchLight')); }
 
 function idleThink(){
   const low=lowestNeed();
   if(low.v<25&&Math.random()<0.6){ say(low.k==='fuel'?R.foods[0]:NEED_ICON[low.k],2.6); setExpr('sad',2.6); pet.think=rand(5,8); return; }
-  if(st().rest<6 || (isNight() && Date.now()-lastInteract>120000)){ goSleep(); return; }
+  if(!NET.on&&(st().rest<6 || (isNight() && Date.now()-lastInteract>120000))){ goSleep(); return; }
   const r=Math.random();
   if(r<0.45){ if(mobile()) walkTo(rand(R.range[0],R.range[1])); else { pet.facing*=-1; if(R.pet==='lantern') pet.angV+=pet.facing*0.4; pet.think=rand(2,4);} }
   else if(r<0.62){ pet.facing*=-1; pet.think=rand(2,4); }
@@ -1180,7 +1181,7 @@ function openPantry(){
   const list=[...R.foods,'pepper'];
   $('#foods').innerHTML=list.map(k=>`<button class="toy ${k==='pepper'?'spicy':''}" data-food="${k}"><img class="ico" src="${ico(k,6)}" alt=""><div><b>${FOODS[k].name}</b><span>${FOODS[k].desc}</span></div></button>`).join('');
   $('#pantry').classList.remove('hidden'); sfx('ui'); }
-$('#foods').addEventListener('click',e=>{ const b=e.target.closest('[data-food]'); if(!b) return; $('#pantry').classList.add('hidden'); relay('feed',{food:b.dataset.food}); actFeed(b.dataset.food); });
+$('#foods').addEventListener('click',e=>{ const b=e.target.closest('[data-food]'); if(!b) return; $('#pantry').classList.add('hidden'); relay('feed',{food:b.dataset.food},true); actFeed(b.dataset.food); });
 function actFeed(kindIn){
   if(pet.state==='cowork') return toast(`${S.name} is busy ${ACTS[S.timer.act].label.toLowerCase()} with you`);
   if(S.asleep){ say('zz'); return toast(`${S.name} is asleep… shh`); }
@@ -1222,7 +1223,7 @@ function cantPlay(scale=1){ const P=CONFIG.play, s=st();
 function quitPlay(why){ ball=null; bubbles=[]; feather=null; music=null; pet.toy=null; pet.state='idle'; pet.think=3; setExpr('sad',2.5); say(why.icon,2.2); sfx('no');
   toast(why.msg.replace('to play','to keep playing')); }
 function startToy(id){
-  relay('play',{toy:id});
+  relay('play',{toy:id},true);
   { const why=cantPlay(); if(why){ toast(why.msg); return; } }
   if(S.asleep||busy()) return;
   const B=R.playBox; pet.state='play'; pet.toy=id; pet.kicks=0; pet.actT=25; lastInteract=Date.now();
@@ -1251,15 +1252,15 @@ const EFFECTS={
   feather:     { fuel:-0.25,rest:-0.3, tidy:-0.15},   // ×12 tickles
 };
 const BAR_EL={fuel:'#bFuel',joy:'#bJoy',rest:'#bRest',tidy:'#bTidy'};
-function fx(d){ const s=st(); for(const k in d){ if(!d[k]) continue; s[k]=clamp(s[k]+d[k],0,100);
+function fx(d){ const s=st(); for(const k in d){ if(!d[k]) continue; if(!NET.on) s[k]=clamp(s[k]+d[k],0,100);
   const el=$(BAR_EL[k]); if(el){ const b=el.parentElement; b.classList.remove('up','down'); void b.offsetWidth; b.classList.add(d[k]>0?'up':'down'); setBar(el,s[k]); } } }
 function joyGain(n){ const tired=st().rest<20?0.5:1;  // worn-out pets enjoy things less
   fx({joy:n*(pet.toy===favToy()?1.5:1)*tired}); }
-function endPlay(){ addGrudge(-8,'played'); ball=null; bubbles=[]; feather=null; music=null; pet.toy=null; pet.state='idle'; pet.think=2.5; setExpr('happy',2); say('heart',2); pet.flare=1; sfx('yay'); }
+function endPlay(){ hit(null); addGrudge(-8,'played'); ball=null; bubbles=[]; feather=null; music=null; pet.toy=null; pet.state='idle'; pet.think=2.5; setExpr('happy',2); say('heart',2); pet.flare=1; sfx('yay'); }
 function popBubble(i,byUser){ const b=bubbles[i]; bubbles.splice(i,1); spawn({type:'ring',x:b.x,y:b.y,life:0.3}); burst(b.x,b.y,4,'ember');
-  joyGain(byUser?3:5); fx(EFFECTS.bubbles); addFP(byUser?0.8:1.5); if(!byUser){ hop(35); setExpr('wow',0.8); } sfx('pop'); }
+  hit(byUser?'pop_user':'pop'); joyGain(byUser?3:5); fx(EFFECTS.bubbles); addFP(byUser?0.8:1.5); if(!byUser){ hop(35); setExpr('wow',0.8); } sfx('pop'); }
 function tickle(){ const now=performance.now(); if(now-feather.lastT<260) return; feather.lastT=now; feather.count++;
-  joyGain(3); fx(EFFECTS.feather); addFP(1); setExpr('happy',0.9); pet.giggle=0.45; pet.lookUser=1;
+  hit('tickle'); joyGain(3); fx(EFFECTS.feather); addFP(1); setExpr('happy',0.9); pet.giggle=0.45; pet.lookUser=1;
   spawn({type:Math.random()<0.5?'heart':'note',x:pet.cxD+rand(-6,6),y:pet.bubY+4,vy:-16,life:1.1});
   if(R.pet==='lantern') pet.angV+=rand(-0.5,0.5); if(feather.count%3===0) hop(30); sfx('giggle'); }
 function actTidy(){
@@ -1287,7 +1288,7 @@ const level=()=>Math.floor(S.fp/100);
 function chaosFactors(){ const g=S.grudge, lv=level();
   return { grudge:1+g/35, friendship:1/(0.6+lv*0.16), bored:st().joy<40?2:1 }; }  // >1 means more chaos
 function chaosMinutes(){ const base=MISCHIEF_MIN[S.settings.mischief]; if(!base) return Infinity; const f=chaosFactors(); return base/(f.grudge*f.friendship*f.bored); }
-function addGrudge(n,why){ const before=S.grudge; S.grudge=clamp(S.grudge+n,0,100);
+function addGrudge(n,why){ if(NET.on) return; const before=S.grudge; S.grudge=clamp(S.grudge+n,0,100);
   if(n>0&&before<60&&S.grudge>=60) toast(`${S.name} is holding a grudge…`); updateHUD(); }
 function chaosTick(dt){ if(!canMisbehave()) return; const mins=chaosMinutes(); if(!isFinite(mins)) return;
   S.chaos+=dt/(mins*60); if(S.chaos>=S.chaosAt&&Date.now()>=nextMischief) startMischief(); }
@@ -1327,6 +1328,7 @@ function ignite(at){
   setPlayMode(); }
 function douseFire(f){
   f.size-=1.3; for(let i=0;i<6;i++) spawn({type:'steam',x:f.x+rand(-3,3),y:f.y-rand(1,5),vx:rand(-4,4),vy:rand(-12,-6),life:rand(.8,1.4)}); sfx('sizzle');
+  if(NET.on) return;   // the server decides when it's out
   if(f.size<=0.3){ S.fires.splice(S.fires.indexOf(f),1); S.scorch.push({room:RID,x:f.x,y:f.y}); addFP(0.5);
     if(!roomFires().length){ toast(`Fire's out. Phew!`); sfx('phew'); addFP(2); if(pet.state!=='mischief'){ aiming=false; } setPlayMode(); } } }
 let rescueT=0;
@@ -1361,15 +1363,15 @@ function squirtAt(pt){
   const sx=W-6, sy=H-4; sfx('squirt');
   for(let i=0;i<16;i++){ const tt=0.22+rand(-0.04,0.05); spawn({type:'water',x:sx+rand(-1,1),y:sy+rand(-1,1),vx:(pt.x-sx)/tt+rand(-6,6),vy:(pt.y-sy)/tt-30+rand(-6,6),g:120,life:tt+0.05,age:-i*0.012}); }
   const fire=roomFires().map(f=>[f,Math.hypot(pt.x-f.x,pt.y-(f.y-2-f.size*2))]).filter(([f,d])=>d<5+f.size*2.5).sort((a,b)=>a[1]-b[1])[0];
-  if(fire){ relay('spray'); setTimeout(()=>douseFire(fire[0]),230); return; }
+  if(fire){ relay('spray',{target:'fire',x:fire[0].x,y:fire[0].y}); setTimeout(()=>douseFire(fire[0]),230); return; }
   const hit=onPet(pt)||Math.hypot(pt.x-pet.cxD,pt.y-pet.glowY)<14;
   setTimeout(()=>{ if(hit) douse(); else for(let i=0;i<6;i++) spawn({type:'water',x:pt.x,y:pt.y,vx:rand(-20,20),vy:rand(-30,-10),g:150,life:0.4}); },230); }
 function douse(){
-  relay('spray');
+  relay('spray',{target:'pet'});
   sfx('sizzle'); pet.douse=1; pet.flare=0; hop(25); setExpr('wow',0.9);
   for(let i=0;i<10;i++) spawn({type:'steam',x:pet.cxD+rand(-6,6),y:pet.sparkY+rand(-2,6),vx:rand(-5,5),vy:rand(-14,-6),life:rand(1,1.8)});
   fx(EFFECTS.squirt); if(!pet.frenzy) addGrudge(12,'squirted');
-  if(pet.state==='mischief'){ pet.squirtsNeeded--; if(pet.squirtsNeeded<=0) endMischief('squirted'); else { setExpr('grumpy',1.5); say('grr',1.2); } } }
+  if(pet.state==='mischief'){ if(NET.on) return setExpr('grumpy',1.5); pet.squirtsNeeded--; if(pet.squirtsNeeded<=0) endMischief('squirted'); else { setExpr('grumpy',1.5); say('grr',1.2); } } }
 function goSleep(){ if(S.asleep) return; if(pet.state==='mischief'){ aiming=false; setTimeout(setPlayMode,0); } setTimeout(updateTimer,0); if(S.timer&&S.timer.mode==='break') S.timer=null; food=null; ball=null; bubbles=[]; feather=null; music=null; pet.toy=null; S.asleep=true; pet.state='sleep'; pet.onArrive=null; setExpr(null,0); sfx('sleep'); updateHUD(); }
 function wake(byUser){ if(!S.asleep) return; S.asleep=false; setTimeout(updateTimer,0); pet.state='idle'; pet.think=2; hop(55); pet.flare=1.6; burst(pet.cxD,pet.sparkY,14,'ember');
   if(byUser&&st().rest<50){ setExpr('meh',2.2); say('moon',2); } else setExpr('happy',1.6); sfx('wake'); updateHUD(); }
@@ -1404,7 +1406,7 @@ function openNapPick(){
 }
 $('#acts').addEventListener('click',e=>{ const b=e.target.closest('.act'); if(!b) return; pickAct=b.dataset.act2; sfx('ui'); openNapPick(); });
 $('#naps').addEventListener('click',e=>{ const b=e.target.closest('.nap'); if(!b) return; $('#napPick').classList.add('hidden'); const m=+b.dataset.min;
-  if(!m){ S.timer=null; goSleep(); } else startFocus(m,pickAct);
+  if(!m){ S.timer=null; goSleep(); srvAct('rest'); } else startFocus(m,pickAct);
   tabSend({type:'session',m,act:pickAct}); });
 function runHA(list){ (list||[]).forEach(([d,sv,data])=>Home.call(d,sv,data||{})); }
 function startFocus(m,act=S.lastAct||'work'){
@@ -1414,28 +1416,29 @@ function startFocus(m,act=S.lastAct||'work'){
   if(act==='nap'){ goSleep(); say('zz',2); toast(`Focus nap: ${m} min. Shh…`); }
   else { if(S.asleep){ S.asleep=false; pet.sleepK=0.6; } pet.state='cowork'; pet.coT=0; pet.coBeat=0; pet.x=pet.tx=R.anchor.x; pet.lookUser=1.5; setExpr('happy',1.5); say(ACTS[act].icon,2);
     toast(`${S.name} is ${ACTS[act].label.toLowerCase()} with you · ${m} min`); }
+  if(NET.on){ srvAct('session_start',{minutes:m,act}); S.mySession=true; }
   runHA(CONFIG.focus.onStart); updateTimer(); updateHUD(); save(); }
-function startBreak(m){ S.timer={mode:'break',start:Date.now(),end:Date.now()+m*60000,total:m*60000}; if(S.asleep) wake(false); if(pet.state==='cowork') pet.state='idle'; say('note',2); toast(`${m}-minute break. Stretch!`); updateTimer(); save(); }
-function logSession(t,minutes,rating,note){ if(minutes<1) return;
+function startBreak(m){ srvAct('break_start',{minutes:m}); S.timer={mode:'break',start:Date.now(),end:Date.now()+m*60000,total:m*60000}; if(S.asleep) wake(false); if(pet.state==='cowork') pet.state='idle'; say('note',2); toast(`${m}-minute break. Stretch!`); updateTimer(); save(); }
+function logSession(t,minutes,rating,note){ if(minutes<1||NET.on) return;   // the server keeps the logbook
   S.log.unshift({start:t.start||Date.now()-minutes*60000,min:Math.round(minutes),act:t.act||'nap',rating,note:(note||'').trim().slice(0,140)});
   S.log=S.log.slice(0,1000); save(); }
-function stopTimer(){ const t=S.timer; if(!t) return; S.timer=null;
+function stopTimer(){ const t=S.timer; if(!t) return; S.timer=null; srvAct('session_stop'); S.mySession=false;
   if(t.mode==='focus'){ const done=(Date.now()-t.start)/60000; runHA(CONFIG.focus.onEnd); logSession(t,done,'stopped','');
     if(t.act==='nap'||S.asleep) wake(true); else { pet.state='idle'; pet.think=2; }
     toast(`Stopped early · ${Math.floor(done)} min logged`); }
   else toast('Break ended'); updateTimer(); updateHUD(); save(); }
 function alarm(){ sfx('chime'); setTimeout(()=>sfx('chime'),900); setTimeout(()=>sfx('chime'),1800); }
-function timerDone(){
-  if(isFollower()) return;   // the screen running Ember handles it
-  const t=S.timer; S.timer=null; alarm(); uiWakeUntil=Date.now()+60000;
+function timerDone(from){
+  if(isFollower()&&!from) return;   // whoever runs Ember says when it's over
+  const t=from||S.timer; S.timer=null; alarm(); uiWakeUntil=Date.now()+60000;
   if(t.mode==='focus'){
-    addFP(5); fx({joy:+6}); addGrudge(-5,'bonding'); runHA(CONFIG.focus.onEnd);
+    addFP(5); fx({joy:+6}); addGrudge(-5,'bonding'); if(!NET.on||S.mySession) runHA(CONFIG.focus.onEnd); S.mySession=false;
     if(S.asleep) wake(false); else { pet.state='idle'; pet.think=3; }
     setExpr('wow',2); say('bang',2.5); burst(pet.cxD,pet.sparkY,12,'ember'); for(let i=0;i<3;i++) spawn({type:'note',x:pet.cxD+rand(-8,8),y:pet.bubY,vy:-14,life:1.4});
     const mins=Math.round(t.total/60000), A=ACTS[t.act||'nap'];
     showDone(`Session done!`,`You ${A.verb} for ${mins} minutes${t.act&&t.act!=='nap'?` with ${S.name}`:''}. How did it go?`,
       [[`${CONFIG.focus.breakMin}-min break`,()=>startBreak(CONFIG.focus.breakMin)],['Go again',()=>startFocus(S.lastNap||25,t.act)],["I'm done",()=>{}]],
-      (rating,note)=>logSession(t,mins,rating,note));
+      (rating,note)=>NET.on?srvAct('rate',{rating,note}):logSession(t,mins,rating,note));
   } else {
     hop(50); say('bang',2);
     showDone(`Break's over!`,`Ready for another ${ACTS[S.lastAct||'work'].name.toLowerCase()} session?`,[['Go again',()=>startFocus(S.lastNap||25,S.lastAct)],['Not now',()=>{}]]);
@@ -1464,7 +1467,7 @@ function openLog(){
   const RL={great:'Nailed it',ok:'Some progress',meh:'Got distracted',stopped:'Stopped early'}; let lastDay='';
   $('#logList').innerHTML=S.log.slice(0,80).map(e=>{ const d=new Date(e.start), day=d.toLocaleDateString([], {weekday:'short',month:'short',day:'numeric'});
     const head=day!==lastDay?`<div class="lday">${day}</div>`:''; lastDay=day;
-    return head+`<div class="lrow"><img class="ico" src="${ico(ACTS[e.act]?.icon||'moon',2)}" alt=""><span class="lt">${d.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}</span><b>${ACTS[e.act]?.name||e.act} · ${e.min} min</b><span class="lr ${e.rating}">${RL[e.rating]||''}</span>${e.note?`<span class="ln">${e.note.replace(/</g,'&lt;')}</span>`:''}</div>`; }).join('')||'<div class="lempty">Finish a session and it shows up here.</div>';
+    return head+`<div class="lrow"><img class="ico" src="${ico(ACTS[e.act]?.icon||'moon',2)}" alt=""><span class="lt">${d.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}</span><b>${ACTS[e.act]?.name||e.act} · ${e.min} min</b><span class="lr ${e.rating}">${RL[e.rating]||''}</span>${e.note?`<span class="ln">${esc(e.note)}</span>`:''}</div>`; }).join('')||'<div class="lempty">Finish a session and it shows up here.</div>';
   $('#logbook').classList.remove('hidden'); sfx('ui');
 }
 function logText(){ return S.log.map(e=>`${new Date(e.start).toLocaleString()}\t${ACTS[e.act]?.name||e.act}\t${e.min} min\t${e.rating}\t${e.note||''}`).join('\n'); }
@@ -1724,7 +1727,7 @@ function update(dt){
     case 'eat': if(food&&food.landed){ p.actT-=dt; setExpr('eat',0.2); food.eaten=1-p.actT/2.2;
         if(Math.random()<dt*18) spawn({type:'dust',col:['#7a4a22','#b07a40','#8a8480'][Math.floor(rand(0,3))],x:food.x+rand(-3,3),y:food.y-rand(1,4),vx:rand(-30,30),vy:rand(-40,-15),g:140,life:rand(0.6,1),s:Math.random()<0.3?2:1});   // crumbs everywhere if(Math.random()<dt*14) spawn({type:'ember',x:food.x+rand(-3,3),y:food.y-rand(1,4),vx:rand(-10,10),vy:rand(-30,-15),g:-5,life:rand(.5,1)});
         if(Math.random()<dt*3) sfx('eat');
-        if(p.actT<=0&&food.kind==='pepper'){ fx(EFFECTS.pepper); food=null; p.state='idle'; p.flare=2; burst(p.cxD,p.sparkY,20,'ember'); sfx('whoosh'); startMischief(true); break; }
+        if(p.actT<=0&&food.kind==='pepper'){ fx(EFFECTS.pepper); food=null; p.state='idle'; p.flare=2; burst(p.cxD,p.sparkY,20,'ember'); sfx('whoosh'); if(!NET.on) startMischief(true); break; }
         if(p.actT<=0){ addGrudge(-4,'fed'); const gain=food.kind==='pinecone'?22:38; if(s.fuel<85) addFP(6); fx(food.kind==='pinecone'?EFFECTS.eatSmall:EFFECTS.eatLog); food=null; p.flare=1.4; p.state='idle'; p.think=2.5; setExpr('happy',2); burst(p.cxD,p.sparkY,10,'ember'); spawn({type:'heart',x:p.cxD,y:p.bubY,vy:-14,life:1.4}); hop(50); sfx('yay'); } }
       else if(!food){ p.state='idle'; } break;
     case 'play': {
@@ -1745,7 +1748,7 @@ function update(dt){
       if(p.toy==='music'){
         music.t-=dt;
         if(music.t<=0&&music.i<TUNE.length){ music.t=0.34; const f=TUNE[music.i++]; playSeq([[f,0.3,'triangle']]); p.facing*=-1; hop(music.i%2?28:44);
-          spawn({type:'note',x:p.cxD+rand(-8,8),y:p.bubY+2,vx:rand(-6,6),vy:-14,life:1.2}); joyGain(1.6); fx(EFFECTS.music); setExpr('happy',0.4); if(music.i%4===0){ p.flare=1; burst(p.cxD,p.sparkY,4,'ember'); } }
+          spawn({type:'note',x:p.cxD+rand(-8,8),y:p.bubY+2,vx:rand(-6,6),vy:-14,life:1.2}); hit('beat'); joyGain(1.6); fx(EFFECTS.music); setExpr('happy',0.4); if(music.i%4===0){ p.flare=1; burst(p.cxD,p.sparkY,4,'ember'); } }
         if(music.i>=TUNE.length&&music.t<=0) endPlay();
         break; }
       if(p.toy==='feather'){
@@ -1760,7 +1763,7 @@ function update(dt){
       if(ball.y<B.top){ ball.y=B.top; ball.vy=Math.abs(ball.vy)*0.5; }
       const headY=p.headY;
       if(ball.vy>0 && ball.y>=headY-2 && ball.y<=headY+5 && Math.abs(ball.x-p.cxD)<8 && !ball.done){
-        ball.vy=-rand(85,105); ball.vx=mobile()?(ball.x-p.cxD)*5+rand(-12,12):rand(-10,10); ball.y=headY-3; hop(45); p.kicks++; joyGain(7); fx(EFFECTS.ball); addFP(2.5);
+        ball.vy=-rand(85,105); ball.vx=mobile()?(ball.x-p.cxD)*5+rand(-12,12):rand(-10,10); ball.y=headY-3; hop(45); p.kicks++; hit('boop'); joyGain(7); fx(EFFECTS.ball); addFP(2.5);
         spawn({type:'note',x:p.cxD,y:headY-4,vy:-14,life:1}); sfx('boop'); if(p.kicks>=6) ball.done=1; }
       if(ball.y>=B.floor){ ball.y=B.floor; if(ball.vy>20) ball.vy=-ball.vy*0.4; else { ball.vy=0; ball.vx*=Math.pow(0.2,dt); ball.rest+=dt; } }
       if(mobile()){ const target=clamp(ball.x,R.range[0],R.range[1]); const d=target-p.x; if(Math.abs(d)>0.8){ p.facing=Math.sign(d); p.x+=Math.sign(d)*Math.min(Math.abs(d),36*dt); p.walkT+=dt; } p.tx=target; }
@@ -1777,7 +1780,7 @@ function update(dt){
       else if(R.pet==='candle'){ p.sx=1+Math.sin(T*30)*0.1; if(Math.random()<dt*6) spawn({type:'dust',col:'#fffaf0',x:p.cxD+rand(-6,6),y:p.eatY+4,vx:rand(-12,12),vy:rand(-14,-4),g:120,life:0.8,s:1}); if(Math.random()<dt*2) hop(30); }
       else { p.angV+=Math.sin(T*3)*dt*6; if(Math.random()<dt*8) spawn({type:'ember',x:p.cxD,y:p.glowY,vx:rand(-30,30),vy:rand(-30,-10),g:80,life:0.9}); }
       if(Math.random()<dt*0.12*(1+S.grudge/50)*(p.frenzy?2.5:1)) ignite();   // angrier Ember, more fires
-      if(p.misT<=0) endMischief('ignored');
+      if(p.misT<=0&&!NET.on) endMischief('ignored');
       break; }
     case 'cowork': coworkTick(dt); break;
     case 'tidy': if(broom){
@@ -1792,7 +1795,7 @@ function update(dt){
         else { p.sx=1+Math.sin(broom.t*9)*0.06; p.facing=sweepDir(); if(R.pet==='lantern') p.angV+=Math.sin(broom.t*9)*dt*3; } }
       break;
     case 'sleep': p.zT-=dt; if(p.zT<=0){ p.zT=1.4; spawn({type:'zz',x:p.cxD+5,y:p.bubY,vx:5,vy:-7,life:2.2}); }
-      if(s.rest>=100 && !isNight() && !S.timer) wake(false); break;
+      if(!NET.on && s.rest>=100 && !isNight() && !S.timer) wake(false); break;
   }
   if(food&&!food.landed){ food.vy+=200*dt; food.y+=food.vy*dt; const ly=mobile()?R.anchor.y:p.eatY; if(food.y>=ly){ food.y=ly; food.landed=true; burst(food.x,ly,5,'ember'); } if(!mobile()) food.x=p.cxD; }
   if(broom){ broom.t+=dt; const D=R.dirt; if(Math.random()<dt*25) spawn({type:'dust',col:D.cols[1],x:broomX()+rand(-2,4),y:D.y-rand(0,3),vx:rand(-8,8),vy:rand(-10,-3),g:10,life:rand(.4,.8),s:Math.random()<0.3?2:1});
@@ -2007,11 +2010,11 @@ function updateHUD(){
   $('#dimmer').classList.toggle('on', S.asleep && isNight() && Date.now()>uiWakeUntil);
 }
 function renderQuick(){ $('#quick').innerHTML=CONFIG.rooms[RID].quick.map(id=>{ const e=Home.get(id); if(!e) return ''; const on=isActive(e);
-  return `<button class="chip ${on?'on':''}" data-id="${id}"><img class="ico" src="${ico(iconFor(e))}" alt=""><div><div class="cn">${e.attributes.friendly_name}</div><div class="cs">${shortState(e)}</div></div></button>`; }).join(''); }
+  return `<button class="chip ${on?'on':''}" data-id="${id}"><img class="ico" src="${ico(iconFor(e))}" alt=""><div><div class="cn">${esc(e.attributes.friendly_name)}</div><div class="cs">${esc(shortState(e))}</div></div></button>`; }).join(''); }
 $('#quick').addEventListener('click',e=>{ const b=e.target.closest('.chip'); if(b) toggleEntity(b.dataset.id); });
 
 document.querySelectorAll('#bar .btn[data-act]').forEach(b=>b.addEventListener('click',()=>{ lastInteract=Date.now();
-  ({feed:()=>{ if(pet.state==='cowork'||S.asleep||busy()) return actFeed(); openPantry(); },play:()=>{ if(pet.state==='mischief'||roomFires().length){ aiming=!aiming; setPlayMode(); if(aiming) toast(`Tap ${S.name} to squirt!`); sfx('ui'); return; } actPlay(); },tidy:()=>{ relay('tidy'); actTidy(); },sleep:()=>{ if(NET.on&&isFollower()&&!S.asleep&&!S.timer) return toast('Start sessions on the main screen'); if(isFollower()&&S.asleep) relay('wake'); actSleep(); },home:openHome})[b.dataset.act](); updateHUD(); }));
+  ({feed:()=>{ if(pet.state==='cowork'||S.asleep||busy()) return actFeed(); openPantry(); },play:()=>{ if(pet.state==='mischief'||roomFires().length){ aiming=!aiming; setPlayMode(); if(aiming) toast(`Tap ${S.name} to squirt!`); sfx('ui'); return; } actPlay(); },tidy:()=>{ relay('tidy',{},true); actTidy(); },sleep:()=>{ if(isFollower()&&S.asleep&&!(S.timer&&S.timer.mode==='focus')) relay('wake'); actSleep(); },home:openHome})[b.dataset.act](); updateHUD(); }));
 $('#sndBtn').addEventListener('click',()=>{ S.settings.sound=!S.settings.sound; sfx('ui'); updateHUD(); save(); });
 document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>{ $('#'+b.dataset.close).classList.add('hidden'); sfx('ui'); save(); }));
 document.querySelectorAll('.overlay').forEach(o=>o.addEventListener('click',e=>{ if(e.target===o){ o.classList.add('hidden'); save(); } }));
@@ -2025,11 +2028,11 @@ function labRow(label,id,opts={}){ const e=Home.get(id); if(!id||!e) return '';
   const v=labNum(id), unit=e.attributes.unit_of_measurement||'', lim=opts.limit, over=v!=null&&lim!=null&&(opts.under?v<lim:v>=lim);
   const val=v==null?(e.state==='unavailable'?'—':e.state):`${Math.round(v*10)/10}${unit==='%'?'%':unit?' '+unit:''}`;
   const bar=opts.bar&&v!=null?`<div class="lbar"><i class="${over?'over':''}" style="width:${clamp(v,0,100)}%"></i></div>`:'<div class="lbar none"></div>';
-  return `<div class="lrow ${over?'over':''}"><span>${label}</span>${bar}<b>${val}</b></div>`; }
-function labCard(key,icon,title,rows,status){ return `<div class="tile wide blk lab" data-lab="${key}" data-ro="1"><div class="top"><img class="ico" src="${ico(icon)}" alt=""><div><div class="tname">${title}</div><div class="tstate">${status}</div></div></div>${rows}</div>`; }
+  return `<div class="lrow ${over?'over':''}"><span>${label}</span>${bar}<b>${esc(val)}</b></div>`; }
+function labCard(key,icon,title,rows,status){ return `<div class="tile wide blk lab" data-lab="${key}" data-ro="1"><div class="top"><img class="ico" src="${ico(icon)}" alt=""><div><div class="tname">${esc(title)}</div><div class="tstate">${esc(status)}</div></div></div>${rows}</div>`; }
 function labHTML(){
   const L=CONFIG.lab, lim=L.limits, al=labCache;
-  const head=al.length?`<div class="labnote ${al.some(a=>a.lvl==='bad')?'bad':''}">${al.map(a=>`<div>${a.lvl==='bad'?'!!':'!'} ${a.text}</div>`).join('')}</div>`:`<div class="labnote ok">All systems cozy. ${S.name} is keeping the closet warm.</div>`;
+  const head=al.length?`<div class="labnote ${al.some(a=>a.lvl==='bad')?'bad':''}">${al.map(a=>`<div>${a.lvl==='bad'?'!!':'!'} ${esc(a.text)}</div>`).join('')}</div>`:`<div class="labnote ok">All systems cozy. ${esc(S.name)} is keeping the closet warm.</div>`;
   const wan=labUp(L.router.wan), upd=id=>{ const e=Home.get(id); return e&&e.state==='on'?' · update available':''; };
   const r=L.router, n=L.nas, sv=L.server, u=L.ups;
   return head
@@ -2040,13 +2043,13 @@ function labHTML(){
       (Home.get(n.pool)?.state||'—')+upd(n.update))
    +labCard('server','rack',sv.name,labRow('CPU',sv.cpu,{bar:1,limit:lim.cpu})+labRow('Memory',sv.mem,{bar:1,limit:lim.mem})+labRow('Temperature',sv.temp,{limit:lim.temp}),
       al.some(a=>a.key==='servergone')?'Not reporting':'Running')
-   +labCard('vms','tv','Virtual machines',L.vms.map(vm=>{ const up=labUp(vm.entity); return `<div class="lrow ${up===false?'over':''}"><span><i class="dot ${up===null?'':up?'on':'off'}"></i>${vm.name}</span><div class="lbar none"></div><b>${up===null?'—':up?'Running':'Stopped'}</b></div>`; }).join(''),
+   +labCard('vms','tv','Virtual machines',L.vms.map(vm=>{ const up=labUp(vm.entity); return `<div class="lrow ${up===false?'over':''}"><span><i class="dot ${up===null?'':up?'on':'off'}"></i>${esc(vm.name)}</span><div class="lbar none"></div><b>${up===null?'—':up?'Running':'Stopped'}</b></div>`; }).join(''),
       `${L.vms.filter(v=>labUp(v.entity)).length} of ${L.vms.length} running`)
    +(Home.get(u.battery)?labCard('ups','bolt',u.name,labRow('Battery',u.battery,{bar:1,limit:lim.battery,under:1})+labRow('Runtime',u.runtime),'On standby'):'');
 }
 function renderHome(){
   $('#tabs').innerHTML=HOME_TABS.map(r=>`<button class="tab ${r===room?'sel':''}" data-room="${r}">${r}</button>`).join('');
-  $('#scenes').innerHTML=CONFIG.scenes.map(s=>`<button class="scn" data-scene="${s.key}"><img class="ico" src="${ico(s.icon)}" alt="">${s.name}</button>`).join('');
+  $('#scenes').innerHTML=CONFIG.scenes.map(s=>`<button class="scn" data-scene="${esc(s.key)}"><img class="ico" src="${ico(s.icon)}" alt="">${esc(s.name)}</button>`).join('');
   if(room==='Lab'){ $('#grid').innerHTML=labHTML(); return; }
   const list=Object.values(Home.ents).filter(e=>e.room&&e.room!=='Lab'&&(room==='All'||e.room===room));
   $('#grid').innerHTML=list.map(tileHTML).join('');
@@ -2054,19 +2057,19 @@ function renderHome(){
 const SWATCHES=[['Warm',null,2700,'#ffc27a'],['White',null,5000,'#fff6e8'],['Red',[255,60,40]],['Amber',[255,150,40]],['Green',[80,220,90]],['Blue',[60,120,255]],['Purple',[170,80,255]],['Pink',[255,110,190]]];
 const btn=(attrs,label,wide)=>`<button class="round" ${attrs}${wide?' style="width:auto;padding:0 10px;font-size:15px"':''}>${label}</button>`;
 function tileHTML(e){ const d=dom(e.entity_id), a=e.attributes, n=a.friendly_name||e.entity_id, on=isActive(e), id=e.entity_id;
-  const head=(icon,title,sub)=>`<div class="top"><img class="ico" src="${ico(icon)}" alt=""><div><div class="tname">${title}</div><div class="tstate">${sub}</div></div></div>`;
-  const custom=(e.controls||[]).map((c,i)=>btn(`data-ctl="${i}"`,c.label,true)).join('');
+  const head=(icon,title,sub)=>`<div class="top"><img class="ico" src="${ico(icon)}" alt=""><div><div class="tname">${esc(title)}</div><div class="tstate">${esc(sub)}</div></div></div>`;
+  const custom=(e.controls||[]).map((c,i)=>btn(`data-ctl="${i}"`,esc(c.label),true)).join('');
   if(d==='climate'){ const modes=(a.hvac_modes||['off','cool']).filter(m=>m!=='off'), fans=a.fan_modes||[];
     return `<div class="tile wide blk ${on?'on':''}" data-id="${id}" data-ro="1">${head('snow',n,stateText(e))}
       <div class="tctl">${btn('data-power="1"',e.state==='off'?'Turn on':'Turn off',true)}${btn('data-temp="-1"','-')}<div class="big" style="min-width:56px;font-size:26px">${Math.round(a.temperature)}°</div>${btn('data-temp="1"','+')}</div>
-      <div class="tchips">${modes.map(m=>`<button class="chipb ${e.state===m?'sel':''}" data-hvac="${m}">${{cool:'Cool',fan_only:'Fan',heat_cool:'Auto'}[m]||HVAC[m]||m}</button>`).join('')}${fans.length?'<span class="tsep"></span>'+fans.map(f=>`<button class="chipb ${a.fan_mode===f?'sel':''}" data-fan="${f}">${f}</button>`).join(''):''}</div></div>`; }
+      <div class="tchips">${modes.map(m=>`<button class="chipb ${e.state===m?'sel':''}" data-hvac="${esc(m)}">${{cool:'Cool',fan_only:'Fan',heat_cool:'Auto'}[m]||HVAC[m]||esc(m)}</button>`).join('')}${fans.length?'<span class="tsep"></span>'+fans.map(f=>`<button class="chipb ${a.fan_mode===f?'sel':''}" data-fan="${esc(f)}">${esc(f)}</button>`).join(''):''}</div></div>`; }
   if(d==='media_player'){ const off=mpOff(e), title=off?n:(a.media_title||a.app_name||n), sub=off?'Off':`${stateText(e).replace(/^(Playing|Paused) · .*/,'$1')}${a.media_artist?' · '+a.media_artist:''}`;
     let ctl=(e.remote||mpHas(e,MP.TURN_ON)||mpHas(e,MP.TURN_OFF))?btn('data-power="1"',off?'Turn on':'Turn off',true):'';
     if(!off&&(mpHas(e,MP.PAUSE)||mpHas(e,MP.PLAY))) ctl+=(mpHas(e,MP.PREV)?btn('data-media="media_previous_track"','&lt;&lt;'):'')+btn('data-media="media_play_pause"',e.state==='playing'?'Pause':'Play',true)+(mpHas(e,MP.NEXT)?btn('data-media="media_next_track"','&gt;&gt;'):'');
     if(!off&&mpHas(e,MP.VOLUME_STEP)) ctl+=btn('data-media="volume_down"','Vol -',true)+btn('data-media="volume_up"','Vol +',true);
     if(!off&&mpHas(e,MP.MUTE)) ctl+=btn('data-mute="1"',a.is_volume_muted?'Unmute':'Mute',true);
     if(!off&&mpHas(e,MP.VOLUME_SET)&&!mpHas(e,MP.VOLUME_STEP)) ctl+=`<input type="range" data-vol="1" min="0" max="100" value="${Math.round((a.volume_level??0.3)*100)}" aria-label="Volume" style="flex:1;margin:0;min-width:80px">`;
-    const src=!off&&mpHas(e,MP.SOURCE)&&(a.source_list||[]).length?`<select data-src="1" class="tsel" aria-label="${e.remote?'App':'Input'}">${a.source_list.map(x=>`<option ${x===a.source?'selected':''}>${x}</option>`).join('')}</select>`:'';
+    const src=!off&&mpHas(e,MP.SOURCE)&&(a.source_list||[]).length?`<select data-src="1" class="tsel" aria-label="${e.remote?'App':'Input'}">${a.source_list.map(x=>`<option ${x===a.source?'selected':''}>${esc(x)}</option>`).join('')}</select>`:'';
     return `<div class="tile wide blk ${on?'on':''}" data-id="${id}" data-ro="1">${head(iconFor(e),title,off?'Off':sub)}
       <div class="tctl" style="flex-wrap:wrap;gap:6px">${ctl}${src}${custom}</div></div>`; }
   if(d==='button') return `<div class="tile" data-id="${id}">${head('bang',n,'Tap to press')}</div>`;
@@ -2094,7 +2097,7 @@ $('#grid').addEventListener('change',e=>{ if(e.target.dataset.src){ Home.call('m
   if(e.target.type!=='range') return; const id=e.target.closest('.tile').dataset.id;
   if(e.target.dataset.vol){ Home.call('media_player','volume_set',{entity_id:id,volume_level:(+e.target.value)/100}); return; } Home.call('light','turn_on',{entity_id:id,brightness_pct:+e.target.value}); });
 function runScene(key){ const s=CONFIG.scenes.find(x=>x.key===key); if(!s) return; Home.call(dom(s.entity),'turn_on',{entity_id:s.entity}); sfx('yay'); toast(`${s.name} scene`);
-  if(key==='night') setTimeout(goSleep,600); if(key==='morning') wake(false); }
+  if(key==='night'){ setTimeout(goSleep,600); srvAct('sleep'); } if(key==='morning'){ wake(false); srvAct('wake'); } }
 
 /* ---- device change → UI + pet reaction ---- */
 Home.on((id,prev,e)=>{
@@ -2112,11 +2115,13 @@ function renderSettings(){ $('#nameIn').value=S.name;
   { const m=chaosMinutes(), f=chaosFactors(); $('#chaosInfo').textContent=isFinite(m)?`Right now ${S.name} acts out about every ${m<1?'<1':Math.round(m)} min: grudge ${Math.round(S.grudge)} (×${f.grudge.toFixed(1)}), friendship ${level()} (×${f.friendship.toFixed(1)})${f.bored>1?', bored (×2)':''}.`:'Mischief is off.'; }
   document.querySelectorAll('.seg[data-set]').forEach(sg=>{ const k=sg.dataset.set; sg.innerHTML=SETS[k].map(v=>`<button class="${S.settings[k]===v?'sel':''}" data-v="${v}">${v[0].toUpperCase()+v.slice(1)}</button>`).join(''); }); }
 $('#gearBtn').addEventListener('click',()=>{ renderSettings(); $('#settings').classList.remove('hidden'); sfx('ui'); });
-document.querySelectorAll('.seg[data-set]').forEach(sg=>sg.addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; S.settings[sg.dataset.set]=b.dataset.v; if(sg.dataset.set==='mischief') scheduleMischief(); if(sg.dataset.set==='room'){ try{ history.replaceState(null,'','#'+b.dataset.v); }catch(e){} setRoom(b.dataset.v); } renderSettings(); updateHUD(); sfx('ui'); }));
+document.querySelectorAll('.seg[data-set]').forEach(sg=>sg.addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; S.settings[sg.dataset.set]=b.dataset.v; if(sg.dataset.set==='mischief'){ scheduleMischief(); srvAct('prefs',{mischief:b.dataset.v}); } if(sg.dataset.set==='fires') srvAct('prefs',{fires:b.dataset.v==='on'}); if(sg.dataset.set==='room'){ try{ history.replaceState(null,'','#'+b.dataset.v); }catch(e){} setRoom(b.dataset.v); } renderSettings(); updateHUD(); sfx('ui'); }));
 $('#nameIn').addEventListener('input',e=>{ S.name=e.target.value.trim()||'Ember'; updateHUD(); });
+$('#nameIn').addEventListener('change',()=>srvAct('rename',{name:S.name}));
 $('#fsBtn').addEventListener('click',()=>{ try{ (document.documentElement.requestFullscreen||document.documentElement.webkitRequestFullscreen).call(document.documentElement).catch(()=>{}); }catch(e){} });
 let resetArm=false;
-$('#resetBtn').addEventListener('click',e=>{ if(!resetArm){ resetArm=true; e.target.textContent='Tap again to reset'; setTimeout(()=>{ resetArm=false; e.target.textContent='Reset pet'; },3000); return; }
+$('#resetBtn').addEventListener('click',e=>{ if(NET.on) return toast('Ember lives on the server: delete ember_state.json there to start over');
+  if(!resetArm){ resetArm=true; e.target.textContent='Tap again to reset'; setTimeout(()=>{ resetArm=false; e.target.textContent='Reset pet'; },3000); return; }
   const keep=S.settings; S=fresh(); S.settings=keep; pet.state='idle'; food=ball=broom=null; resetArm=false; e.target.textContent='Reset pet'; renderSettings(); updateHUD(); save(); toast('A fresh little flame!'); });
 
 /* =====================================================================
@@ -2380,20 +2385,27 @@ function tapWindowDog(pt){
   toast(`${CONFIG.dog.name} says hi from the window!`); fx({joy:+1}); addGrudge(-1); return true; }
 
 /* =====================================================================
-   NETWORK — when served by the Ember server the Pi keeps Ember's state and
-   other people on the LAN can interact through the API (see API.md).
-   One screen holds the "lease" and runs Ember; other screens mirror it.
+   NETWORK — when served by the Ember server, Ember lives there (see API.md):
+   every screen gets its state and events pushed over /api/stream, animates
+   them, and sends what you do back as actions. No screen is special.
    Opened from a file or the preview link, this all stays off.
    ===================================================================== */
-const NET={on:false,leader:false,id:Math.random().toString(36).slice(2,10),capture:null,lastPush:0,lastPull:0,busy:false,remote:null};
+const NET={on:false,id:Math.random().toString(36).slice(2,10),capture:null,busy:false,seq:0,logRev:-1};
 const SHARED=['name','stats','fp','grudge','chaos','chaosAt','asleep','fires','scorch','log','timer','sessions','lastTidy','lastNap','lastAct'];
 const VERB={feed:'fed',play:'is playing with',pet:'petted',tidy:'is tidying up after',sleep:'tucked in',wake:'woke up',spray:'sprayed',mischief:'egged on'};
-async function api(path,body){ const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'}); return r.json(); }
+// The house key, if the server asks for one: open the screen once as /?key=… and it's remembered on this device.
+const KEY_STORE='ember-key';
+(function(){ try{ const u=new URL(location.href), k=u.searchParams.get('key'); if(k){ localStorage.setItem(KEY_STORE,k); u.searchParams.delete('key'); history.replaceState(null,'',u); } }catch(e){} })();
+async function api(path,body){
+  let key=''; try{ key=localStorage.getItem(KEY_STORE)||''; }catch(e){}
+  const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json',...(key?{'X-Ember-Token':key}:{})},body:JSON.stringify(body)}:{cache:'no-store'});
+  if(r.status===401) return {error:'This screen needs the house key: open it once with ?key=… at the end of the address'};
+  return r.json(); }
 /* Same browser, no Pi server (opened from a file or the artifact link in several tabs):
    tabs elect one "main" tab over a BroadcastChannel. It runs Ember and shares its state every second;
    the other tabs mirror it and pass what you do there to the main tab. With the server, NET does this instead. */
 const LOCAL={on:false,leader:false,since:Date.now(),heard:0,ch:null};
-const isFollower=()=>NET.on?!NET.leader:(LOCAL.on&&!LOCAL.leader);
+const isFollower=()=>NET.on||(LOCAL.on&&!LOCAL.leader);
 function tabSend(action){ if(!NET.on&&LOCAL.ch&&isFollower()) LOCAL.ch.postMessage({type:'act',by:`${S.name}'s other tab`,action}); }
 function localInit(){
   if(typeof BroadcastChannel==='undefined') return;
@@ -2417,11 +2429,6 @@ function localInit(){
     if(LOCAL.leader){ S.last=Date.now(); LOCAL.ch.postMessage({type:'state',id:NET.id,since:LOCAL.since,full:share(),activity:pet.state}); }
   },1000);
 }
-function netSummary(){ const s=st();
-  return { pet:{ name:S.name, mood:moodText(), friendship:Math.floor(S.fp/100), stats:Object.fromEntries(Object.entries(s).map(([k,v])=>[k,Math.round(v)])),
-      asleep:S.asleep, activity:pet.state, toy:pet.toy||null, room:RID, misbehaving:pet.state==='mischief',
-      grudge:Math.round(S.grudge), chaos:Math.round(Math.min(1,S.chaos/S.chaosAt)*100), fires:S.fires.length, session:S.timer?{mode:S.timer.mode,activity:S.timer.act||null,ends:S.timer.end}:null, favoriteToy:favToy() },
-    devices:Object.values(Home.ents).filter(e=>e.room).map(e=>({entity_id:e.entity_id,name:e.attributes.friendly_name,room:e.room,state:e.state,attributes:e.attributes})) }; }
 function adopt(full,activity){ if(!full) return;
   for(const k of SHARED) if(k in full) S[k]=full[k];
   if(S.asleep&&pet.state!=='sleep'){ pet.state='sleep'; }
@@ -2468,27 +2475,68 @@ async function runAction(a){
     }
   }catch(err){ ok=false; cap.push(String(err&&err.message||err)); }
   NET.capture=null;
-  if(NET.on&&a.id){ try{ await api(`/api/actions/${a.id}/done`,{result:{ok,msg:cap.join(' ')||'ok'}}); }catch(e){} }
-  NET.lastPush=0;   // push fresh state right away
+}
+/* ---- talking to the server's brain ---- */
+const myName=()=>`${R.label} screen`;
+/** Send an action to the server's Ember. If it says no, show why (and drop the animation that had already started). */
+async function srvAct(type,extra={},animated=false,quiet=false){
+  if(!NET.on) return;
+  try{ const r=await api('/api/act',{action:{type,by:myName(),screen:NET.id,room:RID,...extra}});
+    if(r.ok) return;
+    if(!quiet) toast(r.msg||r.error||'Ember said no');
+    if(animated&&['play','tidy','eat','walk'].includes(pet.state)){ food=ball=broom=null; bubbles=[]; feather=null; music=null; pet.toy=null; pet.onArrive=null; pet.state='idle'; }
+  }catch(e){ if(!quiet) toast("Can't reach Ember's server"); } }
+/** Mini-game score: each boop/pop/beat/tickle, or null when the game is over. */
+function hit(kind){ if(NET.on) kind?srvAct('play_hit',{hit:kind},false,true):srvAct('play_end',{},false,true); }
+// send what you do here to whoever runs Ember (the animation still plays locally)
+function relay(action,extra,animated){
+  if(NET.on){ if(!NET.replay) srvAct(action,extra,animated,action==='pet'); return; }
+  if(isFollower()&&LOCAL.ch) LOCAL.ch.postMessage({type:'act',by:`${S.name}'s other tab`,action:{type:'pet',action,...(extra||{})}}); }
+/** Something happened to Ember (maybe on another screen, a phone or Home Assistant): show it here. */
+function onBrainEvent(e,state){
+  const mine=e.by===myName(), who=e.by||'Someone', free=!busy()&&!S.asleep;
+  NET.replay=true;
+  try{ switch(e.kind){
+    case 'feed': if(!mine){ if(free) actFeed(e.food); toast(`${who} fed ${S.name}`); } break;
+    case 'play': if(!mine){ if(free&&!state.activity.owner) startToy(e.toy); toast(`${who} is playing with ${S.name}`); } break;
+    case 'tidy': if(!mine){ if(free) actTidy(); toast(`${who} is tidying up after ${S.name}`); } break;
+    case 'pet': if(e.screen!==NET.id&&!S.asleep){ for(let i=0;i<3;i++) spawn({type:'heart',x:pet.cxD+rand(-6,6),y:pet.bubY+4,vy:-16,life:1.2}); setExpr('happy',1.2); toast(`${who} petted ${S.name}`); } break;
+    case 'play_end': if(e.how!=='done'&&pet.state==='play') quitPlay({icon:e.how==='sleepy'?'moon':R.foods[0],msg:e.msg}); break;
+    case 'mischief_start': if(pet.state!=='mischief'&&!S.asleep){ food=ball=broom=null; bubbles=[]; feather=null; music=null; pet.toy=null; startMischief(!!e.frenzy); } break;
+    case 'mischief_end': if(pet.state==='mischief') endMischief(e.how); break;
+    case 'ignite': if(e.room===RID){ sfx('whoosh'); burst(e.x,e.y-2,6,'ember'); if(e.first) toast(`Uh oh, ${S.name} set something on fire!`); } break;
+    case 'doused': if(e.room===RID&&e.allOut){ toast(`Fire's out. Phew!`); sfx('phew'); } break;
+    case 'sleep': goSleep(); break;
+    case 'wake': wake(!!e.byUser); break;
+    case 'session_done': timerDone({mode:'focus',act:e.act,total:e.min*60000}); break;
+    case 'break_done': timerDone({mode:'break'}); break;
+    case 'session_start': if(!mine) toast(`${who} started a ${e.min} min session`); break;
+    case 'grudge_high': toast(`${S.name} is holding a grudge…`); break;
+  } }catch(err){ console.error('event',e.kind,err); }
+  NET.replay=false; }
+function onBrain(m){
+  for(const e of m.events||[]) if(e.seq>NET.seq){ NET.seq=e.seq; onBrainEvent(e,m.state); }
+  NET.seq=Math.max(NET.seq,m.state.seq||0);
+  if(m.state.prefs){ S.settings.mischief=m.state.prefs.mischief; S.settings.fires=m.state.prefs.fires?'on':'off'; }
+  if(m.state.logRev!==NET.logRev){ NET.logRev=m.state.logRev; api('/api/log').then(r=>{ if(r.log) S.log=r.log; }).catch(()=>{ NET.logRev=-1; }); }
+  const act=m.state.activity.kind;
+  // the local animation of a snack, game or sweep may outlast the server's by a moment: let it finish
+  adopt(m.state,act); }
+function openStream(){
+  const es=new EventSource('/api/stream');
+  es.onopen=()=>{ NET.seq=0; NET.live=true; NET.haPull=0; };       // a restarted server counts from its own number
+  es.onmessage=ev=>{ let m; try{ m=JSON.parse(ev.data); }catch(e){ return; } onBrain(m); };
+  es.onerror=()=>{ NET.live=false; setConn('Reconnecting…',false); if(es.readyState===2) setTimeout(openStream,5000); };   // otherwise the browser retries by itself
 }
 async function netTick(){
   if(NET.busy) return; NET.busy=true;
   try{
-    const L=await api('/api/lease',{id:NET.id,room:RID}); const was=NET.leader; NET.leader=!!L.you;
-    if(NET.leader&&!was) toast(`${S.name} lives on this screen now`);
-    if(NET.leader){
-      for(const a of await api(`/api/queue/next?id=${NET.id}`)) await runAction(a);
-      if(Date.now()-NET.lastPush>2500){ NET.lastPush=Date.now(); S.last=Date.now(); await api('/api/state',{id:NET.id,full:S,summary:netSummary()}); }
-    }
     if(Date.now()-KQ.lastPull>2000){ KQ.lastPull=Date.now(); await kPull(); }
     if(NET.ha&&Date.now()-(NET.haPull||0)>1500){ NET.haPull=Date.now(); await pullHA(); }
-    if(!NET.leader&&Date.now()-NET.lastPull>2500){ NET.lastPull=Date.now(); const r=await api('/api/state?full=1'); adopt(r.full,r.pet&&r.pet.activity); }
+    else if(!NET.ha&&NET.live) setConn('Demo devices',false);
   }catch(e){}
   NET.busy=false;
 }
-// mirror screens send what you do here to the screen running Ember (the animation still plays locally)
-function relay(action,extra){ if(!NET.on&&isFollower()&&LOCAL.ch){ LOCAL.ch.postMessage({type:'act',by:`${S.name}'s other tab`,action:{type:'pet',action,...(extra||{})}}); return; }
-  if(isFollower()) api(`/api/pet/${action}`,{by:`${S.name}'s ${R.label.toLowerCase()} screen`,...(extra||{})}).catch(()=>{}); }
 function applyServerConfig(cfg){
   NET.ha=true; backend=ServerBackend;
   if(cfg.ember) deepMerge(CONFIG,cfg.ember); if(cfg.ember&&cfg.ember.scenes) CONFIG.scenes=cfg.ember.scenes;
@@ -2506,12 +2554,11 @@ async function pullHA(){
 async function netInit(){
   localInit();
   if(!location.protocol.startsWith('http')) return;
-  try{ const r=await fetch('/api/ping',{cache:'no-store'}); if(!r.ok) return; await r.json(); }catch(e){ return; }
+  try{ const r=await fetch('/api/ping',{cache:'no-store'}); if(!r.ok||!(await r.json()).brain) return; }catch(e){ return; }
   NET.on=true; KQ.lastId=undefined;
   try{ const cfg=await api('/api/config'); if(cfg.ha&&cfg.ha.configured) applyServerConfig(cfg);
     if(cfg.trains===false){ CONFIG.trains.enabled=false; for(const r of Object.values(CONFIG.rooms)) r.trains=false; } }catch(e){}
-  try{ const r=await api('/api/state?full=1'); if(r.full&&(r.full.last||0)>(S.last||0)) adopt(r.full,r.pet&&r.pet.activity); }catch(e){}
-  setInterval(netTick,1500); netTick();
+  openStream(); setInterval(netTick,1500); netTick();
 }
 
 /* =====================================================================
@@ -2541,7 +2588,6 @@ function kChanged(){
     if(c){ toast(`Now singing: ${c.name}${c.song?' · '+c.song:''}`); sfx('yay'); uiWakeUntil=Date.now()+120000; if(!S.asleep){ say('note',2.5); setExpr('wow',1.5); hop(50); burst(pet.cxD,pet.sparkY,10,'ember'); } } }
   if(!$('#karaoke').classList.contains('hidden')) renderKaraoke();
 }
-const esc=t=>String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function renderKaraoke(){
   const k=kState(), c=k.current;
   $('#kNow').innerHTML=c?`<div class="kl">Now singing</div><div class="kn">${esc(c.name)}</div><div class="ks">${esc(c.song)||'&nbsp;'}</div>`

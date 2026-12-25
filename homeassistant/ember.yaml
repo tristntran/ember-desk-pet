@@ -1,0 +1,112 @@
+# Ember inside Home Assistant: sensors, buttons and actions you can use in dashboards and automations.
+#
+# 1. Copy this file to /config/packages/ember.yaml
+# 2. In configuration.yaml:
+#      homeassistant:
+#        packages: !include_dir_named packages
+# 3. In secrets.yaml (use the Pi's address; the key only matters if ember.json has an "api_token"):
+#      ember_state_url: http://192.168.1.30:8080/api/state
+#      ember_pet_url: "http://192.168.1.30:8080/api/pet/{{ action }}"
+#      ember_key: "none"
+# 4. Developer tools > YAML > Check configuration, then restart Home Assistant.
+
+rest:
+  - resource: !secret ember_state_url
+    scan_interval: 10
+    timeout: 5
+    sensor:
+      - name: Ember mood
+        unique_id: ember_mood
+        icon: mdi:fire
+        value_template: "{{ value_json.pet.mood }}"
+        json_attributes_path: "$.pet"
+        json_attributes: [name, activity, room, friendship, grudge, chaos, session]
+      - name: Ember fuel
+        unique_id: ember_fuel
+        icon: mdi:campfire
+        unit_of_measurement: "%"
+        state_class: measurement
+        value_template: "{{ value_json.pet.stats.fuel | int }}"
+      - name: Ember joy
+        unique_id: ember_joy
+        icon: mdi:emoticon-happy-outline
+        unit_of_measurement: "%"
+        state_class: measurement
+        value_template: "{{ value_json.pet.stats.joy | int }}"
+      - name: Ember rest
+        unique_id: ember_rest
+        icon: mdi:sleep
+        unit_of_measurement: "%"
+        state_class: measurement
+        value_template: "{{ value_json.pet.stats.rest | int }}"
+      - name: Ember tidy
+        unique_id: ember_tidy
+        icon: mdi:broom
+        unit_of_measurement: "%"
+        state_class: measurement
+        value_template: "{{ value_json.pet.stats.tidy | int }}"
+      - name: Ember fires
+        unique_id: ember_fires
+        icon: mdi:fire-alert
+        state_class: measurement
+        value_template: "{{ value_json.pet.fires | int }}"
+    binary_sensor:
+      - name: Ember misbehaving
+        unique_id: ember_misbehaving
+        icon: mdi:emoticon-devil-outline
+        value_template: "{{ value_json.pet.misbehaving }}"
+      - name: Ember asleep
+        unique_id: ember_asleep
+        icon: mdi:power-sleep
+        value_template: "{{ value_json.pet.asleep }}"
+      - name: Ember focus session
+        unique_id: ember_focus_session
+        icon: mdi:timer-outline
+        value_template: "{{ (value_json.pet.session or {}).mode == 'focus' }}"
+
+# rest_command.ember with {action: feed|play|pet|tidy|sleep|wake|spray|mischief, food: log|pinecone|pepper, toy: ball|bubbles|music|feather}
+rest_command:
+  ember:
+    url: !secret ember_pet_url
+    method: POST
+    content_type: application/json
+    headers:
+      X-Ember-Token: !secret ember_key
+    payload: >-
+      {{ dict([('by', by | default('Home Assistant'))]
+         + ([('food', food)] if food is defined else [])
+         + ([('toy', toy)] if toy is defined else [])) | to_json }}
+
+template:
+  - button:
+      - name: Feed Ember
+        unique_id: ember_feed_button
+        icon: mdi:campfire
+        press:
+          - action: rest_command.ember
+            data: {action: feed, food: log}
+      - name: Pet Ember
+        unique_id: ember_pet_button
+        icon: mdi:heart
+        press:
+          - action: rest_command.ember
+            data: {action: pet}
+      - name: Spray Ember
+        unique_id: ember_spray_button
+        icon: mdi:spray-bottle
+        press:
+          - action: rest_command.ember
+            data: {action: spray}
+
+# Example automation (remove the leading "# " to use it): a phone alert while Ember has set something on fire.
+# automation:
+#   - alias: Ember fire alert
+#     triggers:
+#       - trigger: numeric_state
+#         entity_id: sensor.ember_fires
+#         above: 0
+#         for: "00:00:30"
+#     actions:
+#       - action: notify.notify
+#         data:
+#           message: "{{ states('sensor.ember_fires') | int }} fire(s) burning on Ember's screen!"

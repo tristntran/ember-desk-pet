@@ -4,6 +4,8 @@
     "url": "http://homeassistant.local:8123",
     "token": "PASTE_A_LONG_LIVED_ACCESS_TOKEN"
   },
+  "api_token": "",
+  "embed_from": [],
   "poll_seconds": 2,
   "trains": true,
   "devices": [
